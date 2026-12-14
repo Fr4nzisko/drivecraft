@@ -453,7 +453,7 @@ mod other {
     }
 
     #[derive(Default)]
-    pub struct Finder;
+    pub struct Finder {}
 
     impl Finder {
         pub fn ready(&mut self) {}
