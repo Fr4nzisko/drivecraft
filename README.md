@@ -18,6 +18,11 @@
 <a href="https://www.paypal.com/paypalme/fabrizioballiano" target=_blank title="Donate via PayPal"><img src="https://img.shields.io/badge/PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate via PayPal" /></a>
 </td></tr></table>
 
+> **This is a fork** of [fballiano/drivecraft](https://github.com/fballiano/drivecraft) by Fabrizio Balliano.
+> It adds files on demand, the pages of the OneDrive website, and a Finder menu on macOS.
+> Download it from the [releases of this fork](https://github.com/Fr4nzisko/drivecraft/releases).
+> The packages of Homebrew, Scoop, winget, and the AUR contain the original app, without these functions.
+
 ---
 
 Replace the official apps of OneDrive, Dropbox, Box, and more with one light,
@@ -161,7 +166,18 @@ Download a package for your computer (x64 or Arm) from the
   - Windows: the `Run` key of your user in the registry.
   - Linux: a file in `~/.config/autostart`. In a Flatpak, the desktop asks for your permission.
 - Only one DriveCraft runs at a time. When you start it again, the running DriveCraft shows its window.
-- The sidebar has three pages for all accounts: **Overview**, **Activity**, and **Settings**. Under them, **Accounts** shows each account with its status and its storage use, and **Add account**.
+- The first pages show the files online, in the order of the OneDrive website. The **Photos** and **Files** buttons and the account are at the top.
+  - **Home**: the folders that changed last and the recent files (the documents that you opened or changed last come first), with filters for Word, Excel, PowerPoint, OneNote, and other files, and the recent activity.
+  - **Hide from Recent** (the button of a recent file, or its menu with a right click) removes a file from **Recent** in DriveCraft and from **Recent** in the folder **_DriveCraft** in Finder. The file does not move or change, and it stays in its folder and online. **Hidden files**, next to the title **Recent**, shows the hidden files of the account, and **Show in Recent** brings a file back. This is not a lock: the file still shows in its folder, in the activity, and in the recent lists of other apps.
+  - **My files**: all folders and files. A click opens a file; with files on demand, macOS downloads it first.
+  - In these lists, the folder button of a row (**Open folder**) opens the folder of the file in Finder, with the file selected. If this computer does not have the folder, the button shows it on **My files**.
+  - **Shared**: the items that other people share with you, and the items that you share. Microsoft stops the full list for other apps, so some items can be only on the website. For your own items, DriveCraft looks in the top folder and in the folders there.
+  - **Recycle bin**: the deleted items that DriveCraft knows. **Restore** works for a personal account. Microsoft does not let other apps restore items of a work or school account.
+  - **People**: the shared items of each person.
+  - Shared, Recycle bin, People, and Photos need a OneDrive account with files on demand (macOS). These pages read only names and small pictures, and only while you look at them.
+- **Accounts**, at the top of the sidebar, shows each account with its status, its storage use online, and the space that it uses on this computer (DriveCraft reads only the folders of the accounts for this, while its window is open, at the start and after a change), and **Add account**. Click an account to see its files on Home, My files, Shared, Recycle bin, People, and Photos. The small gear of an account opens its page. An account without files on demand opens its page directly.
+- Under **This computer**, the sidebar has four pages for all accounts: **Overview**, **Activity**, **Storage**, and **Settings**.
+- **Storage**: for each account, the space online and on this computer. Also what uses the disk, by category (Applications, Documents, Photos, Downloads, OneDrive, System Data, and others), as in System Settings. This analysis is optional, and off at each start: DriveCraft does not analyze the disk until you click **Analyze disk space**, and it never repeats the analysis by itself. **Hide analysis** stops all its work and frees its memory; the sync does not need it. The analysis reads only names and sizes: it opens no file, downloads nothing, and sends nothing. Open a category to see its folders and files with their space on the disk, file size, date, and status, and click a column to sort. The **OneDrive** page shows the downloaded files, the files on demand, old folders, app data, and caches. A file that is only online does not count. **Free up space** removes the copy of a file or a folder from this computer; the files stay online. DriveCraft never deletes a file that is not in an account. macOS protects some folders, for example the Trash: their size is in System Data, until you switch on DriveCraft in **Full Disk Access**.
 - The page of an account has two tabs. **Folders** selects the folders that sync. **Account** shows the storage use, the local folder, **Full resync**, and **Sign out**.
 - The design follows the "Studio" look of the Craft apps: the Inter font, Lucide icons, and the Studio colors. It follows the light or dark mode of the system. You can also select a mode in **Settings**.
 - DriveCraft shows its text in the language of the system. To use a different language, select it in **Settings > Language**. See [Languages](#languages).
@@ -221,10 +237,23 @@ It works like the official OneDrive client before "Files On-Demand", or like sel
   You cannot select `~/DriveCraft` itself as the folder of an account. The folders of two accounts must not be the same, and one must not be inside the other.
 - In **Folders**, each switch selects a folder that syncs to this computer.
   A folder that is off is not on this computer. It stays only online.
-- The files in the root of the account always sync.
+- The files in the root of the account sync too. Each one has its own switch on the **Folders** tab: off, it stays online, and its local copy goes. A new file in the root syncs. A file in a folder follows the switch of its folder.
 - A new account starts with all top-level folders on. DriveCraft does not sync it yet: it opens **Folders** of the account.
   Switch off the folders that you want only online, then click **Start sync**. Only then does the first download start.
 - When you switch a folder off, the next sync uploads all local changes first. Then it deletes the local copy. The files stay online.
+- On macOS, the context menu of a folder in Finder has the same two choices, also for a folder inside a synced folder:
+  **Always Keep on This Device** syncs the folder with all the folders inside it. **Free Up Space** deletes the local copy after its files are online. The folder then goes from Finder: to get it back, switch it on in **Folders**.
+- On macOS, the context menu of one file or folder in Finder also has:
+  **Share Link** (OneDrive) opens a window in Finder, without the DriveCraft window (macOS 13 or later). Type email addresses and click **Send**, or click **Copy link**. The gear opens **Link settings**: who can use the link (anyone, your organization, people with existing access, or people you choose), what they can do (edit, view, review, or view without a download), an expiration date, and a password. The window shows only the settings that OneDrive has for the account and the item: a personal account has no organization links, no review, and no link without a download. A password works only with a link for anyone. If OneDrive does not use one of your settings, you get an error and no link. The circles with letters show who has access, and there you can remove a link or a person. DriveCraft must run, but its window can stay closed.
+  **View Online** (OneDrive) opens the item on the OneDrive website.
+  **Get Local Path** shows the path on this Mac, and **Copy path** copies it.
+- On macOS 13 or later, a OneDrive account can show all its files in Finder without a download (preview): on the **Folders** tab, click **Use files on demand**. Finder shows the size of each file and folder. When you open a file, macOS downloads only that file. The context menu keeps a file or a folder on this Mac, or frees its space. A cloud icon shows a file that is only online, no icon shows a file with a copy on this Mac, and a pin shows a file that always stays on this Mac. The local folder of the account then becomes a link to these files, so it shows all of them too. If that folder still has files, DriveCraft does not change it, and the **Folders** tab tells you to move them first.
+- In Finder, each OneDrive location has the folder **_DriveCraft** at the top, with **Recent**, **Photos**, **Shared with me**, **Shared by me**, **People**, and **Recycle bin**. They hold links to your files: no copies, and no downloads before you open a file. **Photos** shows the photos themselves, only to look at them. To see a section with the design of DriveCraft, right-click it and select **Open in DriveCraft**. Finder shows small pictures of photos and documents without a download. To restore an item of a personal account, right-click it in **Recycle bin** and select **Restore**.
+- **Settings** > **Free up space automatically** (off by default) removes the local copies of files on demand that you did not use for 30, 45, 60, or 90 days. DriveCraft looks once a day, with a low priority. A copy goes only when its content is the same as the file online. A file with changes that are not online yet stays, and its upload is tried again. The file stays in Finder, and macOS downloads it again when you open it. Folders with **Always keep** do not change. Some apps read a file and macOS does not record it as a use. Then the only effect is a new download.
+  You can also edit, add, rename, move, and delete items there. DriveCraft uploads each change. If it cannot (for example, without a connection), the file stays on this Mac and macOS tries again later.
+  When the same file changed on this Mac and online, both versions stay: the version of this Mac gets the name `name.conflict1.ext`. A deleted item goes to the recycle bin of OneDrive, not to the Trash of this Mac.
+  The folder **Shared with me** shows the files and folders that other people share with you. You can open and copy them, and give them Finder tags (colors, only on this Mac). They belong to the other person, so your changes do not go online. Some owners do not allow a download, for example of a recorded meeting: use **View Online** in the context menu for these files.
+  The sync of the local folder then stops: its files stay, but their changes do not sync. On the **Account** tab, **Sync the local folder** switches it on again.
 - The Personal Vault of OneDrive does not sync: Microsoft does not let other apps read it. DriveCraft usually finds it when you add the account, else at the first sync. Then it switches the vault off in **Folders**. If you switch it on, DriveCraft tries it again at the next sync. The name of the vault depends on the language of the account.
 - When you make a new top-level folder in the local folder, it does not sync immediately. **Overview** shows the new folder.
   Select **Sync** to upload it. Select **Do not sync** to keep it only on this computer.

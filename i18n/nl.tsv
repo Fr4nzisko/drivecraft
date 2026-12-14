@@ -25,6 +25,7 @@
 	Activity	Activiteit
 	Add account	Account toevoegen
 	Add the scope https://www.googleapis.com/auth/drive, and save.	Voeg het bereik https://www.googleapis.com/auth/drive toe, en sla op.
+	All files in Finder (preview)	Alle bestanden in Finder (preview)
 	An open source client for OneDrive, Dropbox, Box, and more.\nSign in to your first account to start.	Een opensourceclient voor OneDrive, Dropbox, Box en meer.\nMeld je aan bij je eerste account om te beginnen.
 	Answer	Antwoord
 	Answer the question	Beantwoord de vraag
@@ -75,7 +76,6 @@
 	The client ID or the client secret is not valid.	De client-ID of het clientgeheim is niet geldig.
 	The server does not accept the key of this computer. The sync of this account waits until you sign in again.	De server accepteert de sleutel van deze computer niet. De synchronisatie van dit account wacht tot je je opnieuw aanmeldt.
 	The server of "{name}" does not accept the key of this computer. Sign in again to continue the sync.	De server van "{name}" accepteert de sleutel van deze computer niet. Meld je opnieuw aan om de synchronisatie voort te zetten.
-	The sync starts after the sync that runs now.	De synchronisatie start na de synchronisatie die nu loopt.
 	This API key is of the pixeldrain user "{user}", not of "{old}". Sign in again with a key of "{old}". To sync the files of "{user}", add a new account.	Deze API-sleutel is van de pixeldrain-gebruiker "{user}", niet van "{old}". Meld je opnieuw aan met een sleutel van "{old}". Voeg een nieuw account toe om de bestanden van "{user}" te synchroniseren.
 	This value is not valid.	Deze waarde is niet geldig.
 	To use a different Google app, type its client ID and client secret. To keep your Google app, leave both fields empty.	Typ de client-ID en het clientgeheim van een andere Google-app om die te gebruiken. Laat beide velden leeg om uw Google-app te houden.
@@ -212,7 +212,6 @@
 	no connection to the Nextcloud server	geen verbinding met de Nextcloud-server
 	no connection to the server. Check the server address	geen verbinding met de server. Controleer het serveradres
 	no connection to {server}	geen verbinding met {server}
-	no sync runs	er loopt geen synchronisatie
 	Not now	Niet nu
 	Nothing yet.	Nog niets.
 	Once a day, DriveCraft asks GitHub for a new version. It sends no data about you. Homebrew, Scoop, Flatpak, and the AUR update DriveCraft themselves.	Eén keer per dag vraagt DriveCraft GitHub om een nieuwe versie. Het stuurt geen gegevens over jou. Homebrew, Scoop, Flatpak en de AUR werken DriveCraft zelf bij.
@@ -248,6 +247,7 @@
 	Select your cloud	Kies je cloud
 	Server address	Serveradres
 	Settings	Instellingen
+	Show all files in Finder	Toon alle bestanden in Finder
 	Sign in	Aanmelden
 	Sign in again	Opnieuw aanmelden
 	Sign in again. The sync waits.	Meld je opnieuw aan. De synchronisatie wacht.
@@ -311,6 +311,7 @@
 	This account has no folders.	Dit account heeft geen mappen.
 	This account syncs now. Wait until the sync is complete.	Dit account wordt nu gesynchroniseerd. Wacht tot de synchronisatie voltooid is.
 	This computer has priority	Deze computer heeft voorrang
+	To see your files, open Finder, select DriveCraft in the sidebar, and click Enable.	Om je bestanden te zien, open je Finder, selecteer je DriveCraft in de navigatiekolom en klik je op Schakel in.
 	this Infomaniak account has no kDrive	dit Infomaniak-account heeft geen kDrive
 	Turn off the folders that you want only online. Nothing downloads until you start the first sync.	Zet de mappen uit die je alleen online wilt. Er wordt niets gedownload tot je de eerste synchronisatie start.
 	Two-factor code (only if your account uses it)	Twee-factorcode (alleen als je account dit gebruikt)
@@ -345,6 +346,8 @@
 	Your accounts on this computer.	Je accounts op deze computer.
 	Your OneDrive	Jouw OneDrive
 	Your {provider} account has more than one drive. Choose the drive that syncs with this computer. To sync one more drive, add the account again.	Je {provider}-account heeft meer dan één schijf. Kies de schijf die met deze computer synchroniseert. Voeg het account opnieuw toe om nog een schijf te synchroniseren.
+	cannot show your files in Finder	kan je bestanden niet in Finder tonen
+	macOS could not change the location in Finder: {error}	macOS kon de locatie in Finder niet wijzigen: {error}
 	this access key has no permission to read the bucket	deze toegangssleutel heeft geen toestemming om de bucket te lezen
 	{action} · in {folder}	{action} · in {folder}
 	{action} · in the root	{action} · in de hoofdmap
@@ -385,3 +388,46 @@ unit	{n} GB	{n} GB
 unit	{n} KB	{n} KB
 unit	{n} MB	{n} MB
 unit	{n} TB	{n} TB
+	Performance	Prestaties
+	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.
+	Transfers	Overdrachten
+	Files moved in parallel.	Bestanden parallel verplaatst.
+	Checkers	Controleurs
+	Files compared in parallel while listing.	Bestanden parallel vergeleken tijdens het lijsten.
+	Retries	Nieuwe pogingen
+	Times a whole transfer is retried before giving up.	Hoe vaak een volledige overdracht opnieuw wordt geprobeerd voordat wordt opgegeven.
+	Low-level retries	Pogingen op laag niveau
+	Retries of a single read, write, or HTTP call.	Pogingen van een enkele lees-, schrijf- of HTTP-aanroep.
+	Multithread streams	Multithread-streams
+	Parallel connections to download one large file (OneDrive only).	Parallel connections to download one large file (OneDrive only).
+	A change applies at once, also to the sync that runs. It applies to all accounts.	Een wijziging geldt direct, ook voor de synchronisatie die bezig is. De wijziging geldt voor alle accounts.
+	Cannot change the speed limit	Kan de snelheidslimiet niet wijzigen
+	Download failed	Downloaden mislukt
+	DriveCraft did not sign out of "{name}", because the last sync stopped. The account and its folder stay.	DriveCraft heeft zich niet afgemeld bij "{name}", omdat de laatste synchronisatie is gestopt. Het account en de map blijven.
+	DriveCraft did not sync a file yet.	DriveCraft heeft nog geen bestand gesynchroniseerd.
+	DriveCraft does not sync until you resume it, or until its next start.	DriveCraft synchroniseert niet totdat je hervat of totdat DriveCraft opnieuw start.
+	KB/s	KB/s
+	Limit the download speed	Downloadsnelheid beperken
+	Limit the upload speed	Uploadsnelheid beperken
+	Limits	Limieten
+	More	Meer
+	Not synced	Niet gesynchroniseerd
+	Pause	Pauzeren
+	Resume	Hervatten
+	Running	Bezig
+	Sign in to start	Meld je aan om te beginnen
+	Sign in to your cloud storage to sync its files with this computer.	Meld je aan bij je cloudopslag om de bestanden met deze computer te synchroniseren.
+	Stop	Stoppen
+	Stopping the sync…	Synchronisatie wordt gestopt…
+	The last sync, and all syncs since DriveCraft started.	De laatste synchronisatie en alle synchronisaties sinds DriveCraft is gestart.
+	The sync is paused	De synchronisatie is gepauzeerd
+	The sync is paused. It continues when you resume it.	De synchronisatie is gepauzeerd. De synchronisatie gaat verder als je hervat.
+	The sync of {name}	De synchronisatie van {name}
+	Upload	Uploaden
+	Upload failed	Uploaden mislukt
+	Waiting	In de wacht
+	You stopped the sync. The next sync continues it.	Je hebt de synchronisatie gestopt. De volgende synchronisatie gaat ermee verder.
+	{action}: {error}	{action}: {error}
+	{size} · {total} in total	{size} · {total} in totaal
+	{size}/s	{size}/s
+@plural	{n} file waits|{n} files wait	{n} bestand wacht|{n} bestanden wachten

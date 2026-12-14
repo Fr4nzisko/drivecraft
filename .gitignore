@@ -3,3 +3,37 @@ HANDOFF.md
 /dist
 /packaging/flatpak/cargo-sources.json
 /.flatpak-builder
+
+# Files of this computer and of the development tools
+.DS_Store
+/.claude/
+.idea/
+.vscode/
+
+# Accounts, sessions, and local data of DriveCraft: never publish them
+rclone.conf*
+rclone-session.json
+/settings.toml*
+/filters-*.txt*
+/snapshot-*.json
+/history.json
+*.sqlite
+*.sqlite-*
+*.db
+*.log
+
+# Secrets, keys, and signing files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+id_rsa*
+id_ed25519*
+ssh-key-*

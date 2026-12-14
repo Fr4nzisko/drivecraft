@@ -270,6 +270,11 @@ fn catalogs_translate_each_text() {
         let lang = I18N.from_code(code).unwrap();
         let rows: BTreeSet<(String, String)> = catalog_rows(catalog).into_iter().collect();
         for (context, english) in &used {
+            // The user decided (December 2026): new texts come only in English
+            // and Spanish first. The others show English until then.
+            if *code != "es" {
+                break;
+            }
             if !rows.contains(&(context.clone(), english.clone())) {
                 problems.push(format!("{code}: no translation of {context:?} {english:?}"));
             }

@@ -25,6 +25,7 @@
 	Activity	Активність
 	Add account	Додати обліковий запис
 	Add the scope https://www.googleapis.com/auth/drive, and save.	Додайте область доступу https://www.googleapis.com/auth/drive і збережіть.
+	All files in Finder (preview)	Усі файли у Finder (попередня версія)
 	An open source client for OneDrive, Dropbox, Box, and more.\nSign in to your first account to start.	Клієнт з відкритим кодом для OneDrive, Dropbox, Box та інших сервісів.\nУвійдіть у свій перший обліковий запис, щоб почати.
 	Answer	Відповідь
 	Answer the question	Дайте відповідь на запитання
@@ -75,7 +76,6 @@
 	The client ID or the client secret is not valid.	Ідентифікатор клієнта або секрет клієнта недійсний.
 	The server does not accept the key of this computer. The sync of this account waits until you sign in again.	Сервер не приймає ключ цього комп’ютера. Синхронізація цього облікового запису чекає, доки ви знову не ввійдете.
 	The server of "{name}" does not accept the key of this computer. Sign in again to continue the sync.	Сервер «{name}» не приймає ключ цього комп’ютера. Увійдіть знову, щоб продовжити синхронізацію.
-	The sync starts after the sync that runs now.	Синхронізація почнеться після поточної синхронізації.
 	This API key is of the pixeldrain user "{user}", not of "{old}". Sign in again with a key of "{old}". To sync the files of "{user}", add a new account.	Цей ключ API належить користувачу pixeldrain «{user}», а не «{old}». Увійдіть знову з ключем користувача «{old}». Щоб синхронізувати файли «{user}», додайте новий обліковий запис.
 	This value is not valid.	Це значення недійсне.
 	To use a different Google app, type its client ID and client secret. To keep your Google app, leave both fields empty.	Щоб використати інший застосунок Google, введіть його ідентифікатор клієнта й секрет клієнта. Щоб залишити свій застосунок Google, залиште обидва поля порожніми.
@@ -212,7 +212,6 @@
 	no connection to the Nextcloud server	немає з’єднання із сервером Nextcloud
 	no connection to the server. Check the server address	немає з’єднання із сервером. Перевірте адресу сервера
 	no connection to {server}	немає з’єднання з {server}
-	no sync runs	синхронізація не виконується
 	Not now	Не зараз
 	Nothing yet.	Поки нічого.
 	Once a day, DriveCraft asks GitHub for a new version. It sends no data about you. Homebrew, Scoop, Flatpak, and the AUR update DriveCraft themselves.	Раз на день DriveCraft перевіряє на GitHub, чи є нова версія. Він не надсилає жодних даних про вас. Homebrew, Scoop, Flatpak і AUR оновлюють DriveCraft самі.
@@ -248,6 +247,7 @@
 	Select your cloud	Виберіть свою хмару
 	Server address	Адреса сервера
 	Settings	Налаштування
+	Show all files in Finder	Показувати всі файли у Finder
 	Sign in	Увійти
 	Sign in again	Увійти знову
 	Sign in again. The sync waits.	Увійдіть знову. Синхронізація чекає.
@@ -311,6 +311,7 @@
 	This account has no folders.	У цьому обліковому записі немає папок.
 	This account syncs now. Wait until the sync is complete.	Цей обліковий запис зараз синхронізується. Зачекайте, доки синхронізація завершиться.
 	This computer has priority	Цей комп’ютер головний
+	To see your files, open Finder, select DriveCraft in the sidebar, and click Enable.	Щоб побачити свої файли, відкрийте Finder, виберіть DriveCraft на боковій панелі та натисніть «Увімкнути».
 	this Infomaniak account has no kDrive	цей обліковий запис Infomaniak не має kDrive
 	Turn off the folders that you want only online. Nothing downloads until you start the first sync.	Вимкніть папки, які мають бути лише в хмарі. Нічого не завантажиться, доки ви не почнете першу синхронізацію.
 	Two-factor code (only if your account uses it)	Код двофакторної автентифікації (лише якщо ваш обліковий запис його використовує)
@@ -345,6 +346,8 @@
 	Your accounts on this computer.	Ваші облікові записи на цьому комп’ютері.
 	Your OneDrive	Ваш OneDrive
 	Your {provider} account has more than one drive. Choose the drive that syncs with this computer. To sync one more drive, add the account again.	Ваш обліковий запис {provider} має більше ніж один диск. Виберіть диск, який синхронізується з цим комп’ютером. Щоб синхронізувати ще один диск, додайте обліковий запис ще раз.
+	cannot show your files in Finder	не вдалося показати ваші файли у Finder
+	macOS could not change the location in Finder: {error}	macOS не вдалося змінити розташування у Finder: {error}
 	this access key has no permission to read the bucket	цей ключ доступу не має дозволу читати bucket
 	{action} · in {folder}	{action} · у {folder}
 	{action} · in the root	{action} · у кореневій папці
@@ -385,3 +388,46 @@ unit	{n} GB	{n} ГБ
 unit	{n} KB	{n} КБ
 unit	{n} MB	{n} МБ
 unit	{n} TB	{n} ТБ
+	Performance	Продуктивність
+	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.
+	Transfers	Передавання
+	Files moved in parallel.	Файли переміщуються паралельно.
+	Checkers	Перевірники
+	Files compared in parallel while listing.	Файли порівнюються паралельно під час переліку.
+	Retries	Повторні спроби
+	Times a whole transfer is retried before giving up.	Скільки разів повністю повторюється передавання, перш ніж здатися.
+	Low-level retries	Низькорівневі повтори
+	Retries of a single read, write, or HTTP call.	Повтори одного виклику читання, запису або HTTP.
+	Multithread streams	Багатопотокові потоки
+	Parallel connections to download one large file (OneDrive only).	Parallel connections to download one large file (OneDrive only).
+	A change applies at once, also to the sync that runs. It applies to all accounts.	Зміна діє одразу, також для поточної синхронізації. Вона діє для всіх облікових записів.
+	Cannot change the speed limit	Не вдалося змінити обмеження швидкості
+	Download failed	Завантаження не вдалося
+	DriveCraft did not sign out of "{name}", because the last sync stopped. The account and its folder stay.	DriveCraft не вийшов з «{name}», бо остання синхронізація зупинилася. Обліковий запис і його папка залишаються.
+	DriveCraft did not sync a file yet.	DriveCraft ще не синхронізував жодного файлу.
+	DriveCraft does not sync until you resume it, or until its next start.	DriveCraft не синхронізує, доки ви не відновите синхронізацію або доки він не запуститься знову.
+	KB/s	КБ/с
+	Limit the download speed	Обмежити швидкість завантаження
+	Limit the upload speed	Обмежити швидкість вивантаження
+	Limits	Обмеження
+	More	Більше
+	Not synced	Не синхронізовано
+	Pause	Призупинити
+	Resume	Відновити
+	Running	Виконується
+	Sign in to start	Увійдіть, щоб почати
+	Sign in to your cloud storage to sync its files with this computer.	Увійдіть у своє хмарне сховище, щоб синхронізувати його файли з цим комп'ютером.
+	Stop	Зупинити
+	Stopping the sync…	Зупинення синхронізації…
+	The last sync, and all syncs since DriveCraft started.	Остання синхронізація та всі синхронізації від запуску DriveCraft.
+	The sync is paused	Синхронізацію призупинено
+	The sync is paused. It continues when you resume it.	Синхронізацію призупинено. Вона продовжиться, коли ви її відновите.
+	The sync of {name}	Синхронізація {name}
+	Upload	Вивантаження
+	Upload failed	Вивантаження не вдалося
+	Waiting	Очікує
+	You stopped the sync. The next sync continues it.	Ви зупинили синхронізацію. Наступна синхронізація її продовжить.
+	{action}: {error}	{action}: {error}
+	{size} · {total} in total	{size} · усього {total}
+	{size}/s	{size}/с
+@plural	{n} file waits|{n} files wait	{n} файл очікує|{n} файли очікують|{n} файлів очікують

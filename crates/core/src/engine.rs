@@ -4,33 +4,52 @@
 //! Each account syncs on its own, but only one sync runs at a time: the
 //! accounts take turns.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
+use crate::browse::{CloudItem, View};
+use crate::free::{self, Plan};
+use crate::history::{History, HistoryEntry};
 use crate::i18n::{later, t, tf, tn, tnf};
+use crate::links::{Action, Link, Target};
 use crate::listings::{move_old_listings, remove_listings, session_name};
 use crate::nextcloud::Login;
 use crate::providers::{Provider, SignIn, provider_label, provider_of_remote};
 use crate::rclone::{
-    Rclone, command as rclone_command, config_section, default_config_file, find_binary,
+    Client, Rclone, command as rclone_command, config_section, default_config_file, find_binary,
     make_private, write_private,
 };
 use crate::settings::{
-    Account, Settings, check_local_dir, filters_match_last_resync, is_safe_relative,
-    new_account_dir, nfc,
+    Account, HiddenFile, Perf, Removed, Settings, check_local_dir, filters_match_last_resync,
+    filters_md5, is_safe_relative, link_on_path, new_account_dir, nfc,
 };
 use crate::signin::{ConfigStep, Drive, SignInStep, config_step, expired};
 use crate::snapshot::{ChangeKind, FileChange, Snapshot, added, diff, mark_conflicts};
+use crate::traffic::{Meter, Traffic};
+
+/// The content of one online folder, sorted by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DirList {
+    pub folders: Vec<String>,
+    pub files: Vec<RemoteFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteFile {
+    pub name: String,
+    /// None when the provider does not report the size.
+    pub size: Option<u64>,
+}
 
 #[derive(Debug)]
 pub enum Command {
@@ -67,10 +86,52 @@ pub enum Command {
         account: String,
         path: String,
     },
+    /// Reads a page with the files online (`browse`). The answer is
+    /// `Event::View`. It downloads no file.
+    ReadView {
+        account: String,
+        view: View,
+    },
+    /// Small pictures of files, for the Photos page. The answers are
+    /// `Event::Thumbnail`.
+    ReadThumbnails {
+        account: String,
+        ids: Vec<String>,
+    },
+    /// Takes an item out of the recycle bin. The answer is `Event::Restored`.
+    Restore {
+        account: String,
+        id: String,
+    },
+    /// Hides a file from "Recent" in DriveCraft and in Finder, or shows it
+    /// again. It changes nothing online and no file on this computer.
+    HideRecent {
+        account: String,
+        file: HiddenFile,
+        hide: bool,
+    },
     SetKeep {
         account: String,
         path: String,
         keep: bool,
+    },
+    /// The same for one file in the root of the account.
+    SetKeepFile {
+        account: String,
+        name: String,
+        keep: bool,
+    },
+    /// Switches off the synced folders at and in these local paths, and
+    /// syncs: the files stay online, and the local copies go (`finder_menu`).
+    FreeUpSpace(Vec<PathBuf>),
+    /// Switches on the folders at these local paths, with all the folders
+    /// inside them, and syncs (`finder_menu`).
+    AlwaysKeep(Vec<PathBuf>),
+    /// "Share Link" or "View Online" for a file or a folder. The answer is
+    /// `Event::Link`.
+    Link {
+        target: Target,
+        action: Action,
     },
     /// Keeps a new top-level local folder only on this computer.
     /// See `Event::NewLocalFolders`.
@@ -78,11 +139,76 @@ pub enum Command {
         account: String,
         name: String,
     },
-    /// Syncs all accounts now, one after the other.
+    /// Starts the server of the Finder extension (`ondemand`). The folder is
+    /// the one that the app shares with the extension.
+    /// Only macOS has it.
+    StartFinder(PathBuf),
+    /// Shows all files of an account in Finder, or stops that
+    /// (`Account::in_finder`).
+    ShowInFinder {
+        account: String,
+        show: bool,
+    },
+    /// The location of the files on demand of an account. Its local folder
+    /// becomes a link to it, if it has no files (`cloud_link`). The answer is
+    /// `Event::FolderLink`.
+    #[cfg(target_os = "macos")]
+    LinkFolder {
+        account: String,
+        location: PathBuf,
+    },
+    /// Switches the sync of the local folder on or off (`Account::local_sync`).
+    SetLocalSync {
+        account: String,
+        on: bool,
+    },
+    /// Sets where the content of a file or folder in Finder is.
+    SetFinderMode {
+        account: String,
+        id: String,
+        mode: crate::finder::Mode,
+    },
+    /// Removes the local copies of a folder in Finder ("" for all). The files
+    /// stay online. A folder that this Mac always keeps is then on demand; a
+    /// folder inside with "always keep" of its own keeps its files.
+    FreeInFinder {
+        account: String,
+        path: String,
+    },
+    /// Opens the analysis of the disk (`disk.rs`), or repeats it. Only the
+    /// user starts it. The answers are `Event::Disk`, `Event::LocalUse`,
+    /// `Event::DiskProgress`, and `Event::DiskReport`.
+    AnalyzeDisk,
+    /// Stops the analysis that runs. The last result stays.
+    StopAnalysis,
+    /// Stops all work of the analysis and frees its memory. The other
+    /// commands of the analysis then do nothing.
+    CloseAnalysis,
+    /// Lists a folder of the disk, with the sizes of the last analysis. The
+    /// answer is `Event::FolderList`.
+    ListFolder(PathBuf),
+    /// Reads the size of the disk and the space of the accounts on this
+    /// computer, without a download. It does not need the analysis. The
+    /// answers are `Event::Disk` and `Event::LocalUse`.
+    ReadLocalUse,
+    /// Syncs all accounts now. Each account has a sync of its own.
     SyncNow,
-    /// Syncs one account now. It starts before the other accounts that
-    /// wait, after the sync that runs now (issue #31).
+    /// Syncs one account now, also while other accounts sync (issue #31).
     SyncAccount(String),
+    /// Stops the syncs that run, and starts no other sync until `Resume`,
+    /// `SyncNow`, `SyncAccount`, or the next start of DriveCraft.
+    Pause,
+    /// Syncs again after `Pause`. The syncs that the pause stopped go on.
+    Resume,
+    /// Stops the syncs that run. The accounts sync again after the normal
+    /// interval.
+    StopSync,
+    /// Changes the speed limits, in bytes per second (0: no limit). They
+    /// also apply to the syncs that run, which share them.
+    SetLimits {
+        upload: u64,
+        download: u64,
+    },
     /// Reads the used and total storage of all accounts.
     RefreshAbout,
     /// Makes the next sync of an account a full resync. Use this after a
@@ -162,6 +288,29 @@ pub enum Command {
     Shutdown,
     #[doc(hidden)]
     BrowserSignInResult(Result<(), String>),
+    /// The answer of rclone to `ListDir`. `rclone` is the number of that
+    /// rclone (`Engine::rclone_number`).
+    #[doc(hidden)]
+    DirListed {
+        account: String,
+        path: String,
+        rclone: u32,
+        result: Result<DirList, String>,
+    },
+    /// The answer of rclone about the storage of an account.
+    #[doc(hidden)]
+    AboutRead {
+        account: String,
+        result: Result<Value, String>,
+    },
+    /// The folders that a check of `Engine::free_folders` did not release.
+    /// `number` is the number of the check.
+    #[doc(hidden)]
+    FoldersChecked {
+        account: String,
+        number: u64,
+        result: Result<BTreeSet<String>, String>,
+    },
     /// The login page of a Login Flow sign-in.
     #[doc(hidden)]
     LoginFlowOpen(String),
@@ -177,6 +326,9 @@ pub struct Prefs {
     pub download_blocked_files: bool,
     pub start_at_login: bool,
     pub check_updates: bool,
+    pub free_unused: bool,
+    pub free_unused_days: u32,
+    pub perf: Perf,
 }
 
 impl Prefs {
@@ -186,6 +338,9 @@ impl Prefs {
             download_blocked_files: s.download_blocked_files,
             start_at_login: s.start_at_login,
             check_updates: s.check_updates,
+            free_unused: s.free_unused,
+            free_unused_days: s.free_unused_days,
+            perf: s.perf.clone(),
         }
     }
 }
@@ -204,7 +359,23 @@ pub enum Event {
     Dir {
         account: String,
         path: String,
-        result: Result<Vec<String>, String>,
+        result: Result<DirList, String>,
+    },
+    View {
+        account: String,
+        view: View,
+        result: Result<Vec<CloudItem>, String>,
+    },
+    /// `data` is a JPEG or PNG file. None: the file has no picture.
+    Thumbnail {
+        account: String,
+        id: String,
+        data: Option<Vec<u8>>,
+    },
+    Restored {
+        account: String,
+        id: String,
+        result: Result<(), String>,
     },
     SyncProgress {
         account: String,
@@ -212,6 +383,36 @@ pub enum Event {
         fraction: Option<f32>,
         /// The files that are transferring now.
         current: Vec<Transfer>,
+        /// The last files that rclone compared, the newest first.
+        reading: Vec<String>,
+        /// The number of files that wait for their transfer.
+        waiting: u64,
+        /// True after `Command::Pause` or `Command::StopSync`, until rclone
+        /// stops the sync.
+        stopping: bool,
+    },
+    /// The folders of a sync that starts, with their files on this computer.
+    SyncFolders {
+        account: String,
+        folders: Vec<FolderSize>,
+    },
+    /// The user stopped the sync of an account. The next sync continues.
+    SyncStopped {
+        account: String,
+    },
+    /// `Command::Pause` or `Command::Resume`.
+    Paused(bool),
+    /// The accounts whose sync starts next, or after the pause.
+    Queue(Vec<String>),
+    /// The speeds and the volume of all syncs, while one runs and at its end.
+    Traffic(Traffic),
+    /// The last synced files, the newest first. Sent when the list changes.
+    History(Vec<HistoryEntry>),
+    /// The local folder of an account with files on demand shows them, or it
+    /// still has files of its own (`cloud_link::State`).
+    FolderLink {
+        account: String,
+        state: crate::cloud_link::State,
     },
     /// The storage of an account, in bytes. None when the provider does
     /// not report it.
@@ -220,6 +421,18 @@ pub enum Event {
         used: Option<u64>,
         total: Option<u64>,
     },
+    /// The number of files that the analysis of the disk read. None when it
+    /// stopped without a result.
+    DiskProgress(Option<u64>),
+    DiskReport(Arc<crate::disk::Report>),
+    FolderList {
+        path: PathBuf,
+        result: Result<Vec<crate::disk::Entry>, String>,
+    },
+    /// The disk with the home folder.
+    Disk(crate::storage::Disk),
+    /// The space that the accounts use on this computer.
+    LocalUse(Vec<crate::storage::AccountUse>),
     /// Files that a sync changed, sorted by path.
     FilesChanged {
         account: String,
@@ -246,6 +459,16 @@ pub enum Event {
         account: Option<String>,
         text: String,
     },
+    /// The answer of `Command::Link`. `name` is the name of the item, or ""
+    /// when it is not known.
+    Link {
+        name: String,
+        action: Action,
+        result: Result<Link, String>,
+    },
+    /// The server of the Finder extension accepts requests.
+    FinderReady,
+    Finder(crate::finder::Report),
     /// A newer release of DriveCraft exists (`update::check`).
     UpdateAvailable(crate::update::Update),
 }
@@ -262,7 +485,13 @@ impl EngineHandle {
     /// A handle with no engine behind it, for UI previews and tests.
     /// Commands go nowhere. `events` sends events to the UI.
     pub fn detached() -> (EngineHandle, Sender<Event>) {
-        let (tx, _rx) = channel();
+        let (engine, events, _) = Self::detached_with_commands();
+        (engine, events)
+    }
+
+    /// `detached`, and the commands that the UI sends.
+    pub fn detached_with_commands() -> (EngineHandle, Sender<Event>, Receiver<Command>) {
+        let (tx, commands) = channel();
         let (events, rx) = channel();
         (
             EngineHandle {
@@ -271,6 +500,7 @@ impl EngineHandle {
                 thread: None,
             },
             events,
+            commands,
         )
     }
 
@@ -353,6 +583,17 @@ struct Runtime {
     /// True after `Command::SyncAccount`, until its sync starts. `tick`
     /// starts such an account before the other accounts that are due.
     requested: bool,
+    /// The last time that the user switched off a folder. The next sync
+    /// waits for `SELECTION_TIME`, because more changes can come.
+    selected: Option<Instant>,
+    /// True while a stop for a new selection waits for its next sync.
+    reselects: bool,
+    /// The folders that need the full sync before they go: a file in them
+    /// changed here and online (`free`). Until a sync succeeds.
+    not_free: BTreeSet<String>,
+    /// True when a sync stopped without backups of its file lists, until a
+    /// sync succeeds. Then the lists prove nothing (`free`).
+    lists_unsure: bool,
 }
 
 impl Runtime {
@@ -365,43 +606,99 @@ impl Runtime {
             lock_released: false,
             job_lost: false,
             requested: false,
+            selected: None,
+            reselects: false,
+            not_free: BTreeSet::new(),
+            lists_unsure: false,
         }
     }
 }
 
-/// The account whose sync starts next, if one is due. One sync runs at a
-/// time: an account that the user wants to sync now (`Command::SyncAccount`)
-/// starts first, else the first account that is due. `signs_in_again` is
-/// true for an account that signs in again: it does not sync.
-fn next_due<'a>(
+/// The user can switch off many folders, one after the other. DriveCraft
+/// waits for this time after the last one.
+const SELECTION_TIME: Duration = Duration::from_secs(3);
+
+/// A check of the folders that the user switched off (`free`). It runs
+/// instead of a sync of the account.
+struct Freeing {
+    account: String,
+    number: u64,
+    rc: Rclone,
+    plan: Arc<Plan>,
+    /// The state of `Engine::free_folders` at the start.
+    keep_lists: bool,
+}
+
+/// The accounts that are due, in the order of their starts: an account that
+/// the user wants to sync now (`Command::SyncAccount`) starts first.
+/// `signs_in_again` is true for an account that signs in again: it does not
+/// sync.
+fn due<'a>(
     accounts: &'a [Account],
     runtimes: &HashMap<String, Runtime>,
     interval: Duration,
     signs_in_again: impl Fn(&str) -> bool,
-) -> Option<&'a Account> {
+) -> Vec<&'a Account> {
     let ready = |a: &&Account| {
         runtimes.contains_key(&a.id)
+            && a.local_sync
             && !a.awaiting_selection
             && !a.needs_sign_in
             && !signs_in_again(&a.id)
     };
-    accounts
+    let (mut due, others): (Vec<_>, Vec<_>) = accounts
         .iter()
         .filter(ready)
-        .find(|a| runtimes[&a.id].requested)
-        .or_else(|| {
-            accounts.iter().filter(ready).find(|a| {
-                let r = &runtimes[&a.id];
-                r.last_sync.is_none_or(|t| t.elapsed() >= interval)
-                    || (a.has_pending() && r.last_ok)
-            })
-        })
+        .partition(|a| runtimes[&a.id].requested);
+    due.extend(others.into_iter().filter(|a| {
+        let r = &runtimes[&a.id];
+        r.last_sync.is_none_or(|t| t.elapsed() >= interval) || (a.has_pending() && r.last_ok)
+    }));
+    due
 }
 
-/// The sync that runs now. It has one or two rclone jobs: an optional
+/// Why the user stopped a sync.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stop {
+    /// `Command::Pause`: the sync goes on after `Command::Resume`.
+    Pause,
+    /// `Command::StopSync`: the next sync comes after the interval.
+    End,
+    /// The user switched off a folder: the sync starts again without it.
+    Reselect,
+}
+
+/// The time that rclone gets to end a job after `job/stop`. When OneDrive
+/// refuses requests ("Retry-After"), rclone sleeps and does not see the stop
+/// (v1.76.0, `time.Sleep` in its pacer), sometimes for many minutes. Then a
+/// new rclone takes its place.
+const STOP_LIMIT: Duration = Duration::from_secs(8);
+/// After this time without progress, the UI says that DriveCraft waits.
+const WAIT_NOTICE: Duration = Duration::from_secs(20);
+
+/// The time between the starts of two syncs. Each rclone can write a new
+/// token to the configuration file just after its start. rclone reads the
+/// file again before a write, but it does not lock it.
+const START_GAP: Duration = Duration::from_secs(2);
+
+/// A sync does not start while `Engine::rc` waits for an answer about the
+/// same account, but not longer than this. Both can renew the token of the
+/// account, and some providers (Box) accept a refresh token only once. After
+/// the answer, the new token is in the configuration file, and the rclone of
+/// the sync uses it.
+const ANSWER_TIME: Duration = Duration::from_secs(10);
+
+/// A sync that runs. It has one or two rclone jobs: an optional
 /// `Phase::Pre`, then `Phase::Main`.
 struct RunningSync {
     account: String,
+    /// The rclone of this sync only, so that no account waits for another
+    /// one: the request limit (`rclone_env`) is for one process. Two bisync
+    /// jobs in one rclone are not safe: bisync captures the log of the whole
+    /// process (v1.76.0, `bilib.CaptureOutput`), so the errors of one
+    /// account would be in the output of the other one.
+    rc: Rclone,
+    meter: Meter,
     job: i64,
     phase: Phase,
     /// The local files when the running job started.
@@ -415,6 +712,8 @@ struct RunningSync {
     live_seen: HashSet<String>,
     live_paths: HashSet<String>,
     live_errors: HashSet<String>,
+    /// The last files that rclone compared (`compared`).
+    reading: Vec<String>,
     /// The files that this sync found blocked for the first time.
     newly_blocked: usize,
     /// The original paths (NFC) of the conflict copies of this sync.
@@ -422,12 +721,29 @@ struct RunningSync {
     /// True when the provider stopped a transfer at the transfer limit of
     /// the account (`transfer_limit_hint`).
     transfer_limit: bool,
+    /// True when the running job is a resync.
+    resync: bool,
+    /// The start of the running job.
+    started: SystemTime,
+    /// The user stopped this sync. rclone needs a moment to end the job.
+    stopping: Option<Stop>,
+    /// The time of that stop.
+    stop_asked: Instant,
+    /// `listings::back_up` kept the lists of the last good sync.
+    backed_up: bool,
+    /// The last counters of rclone, and the time of their last change.
+    counters: [u64; 5],
+    counters_changed: Instant,
 }
 
 impl RunningSync {
-    fn new(account: &str) -> RunningSync {
+    fn new(account: &str, rc: Rclone) -> RunningSync {
+        let mut meter = Meter::default();
+        meter.start(Instant::now());
         RunningSync {
             account: account.to_string(),
+            rc,
+            meter,
             job: 0,
             phase: Phase::Main { resync: false },
             files_before: None,
@@ -436,23 +752,44 @@ impl RunningSync {
             live_seen: HashSet::new(),
             live_paths: HashSet::new(),
             live_errors: HashSet::new(),
+            reading: Vec::new(),
             newly_blocked: 0,
             conflicts: HashSet::new(),
             transfer_limit: false,
+            resync: false,
+            started: SystemTime::now(),
+            stopping: None,
+            stop_asked: Instant::now(),
+            backed_up: false,
+            counters: [0; 5],
+            counters_changed: Instant::now(),
         }
     }
 }
 
 struct Engine {
+    /// The rclone for the sign-ins, the folder lists, and Finder. Each sync
+    /// has its own (`RunningSync::rc`).
     rc: Rclone,
+    /// Counts the starts of `rc`. A folder list that the stop of an old
+    /// rclone broke runs again.
+    rclone_number: u32,
     binary: PathBuf,
     settings: Settings,
     emit: Emitter,
     self_tx: Sender<Command>,
-    sync: Option<RunningSync>,
+    /// The syncs that run, at most one for each account.
+    syncs: Vec<RunningSync>,
+    /// The checks that run. An account has a sync or a check, not both.
+    freeing: Vec<Freeing>,
+    checks: u64,
+    last_start: Option<Instant>,
+    /// When `rc` got its last request on another thread, for each account
+    /// that has no answer yet. See `ANSWER_TIME`.
+    asked: HashMap<String, Instant>,
     runtimes: HashMap<String, Runtime>,
-    /// True when rclone must restart with new options (`rclone_env`),
-    /// as soon as no sync runs.
+    /// True when `rc` must restart with new options (`rclone_env`). A sync
+    /// reads the options at its start.
     restart_rclone: bool,
     last_folder_check: Instant,
     /// The account that signs out after its last sync, and moves its folder
@@ -473,6 +810,20 @@ struct Engine {
     /// True when this install checks for updates (`update::wanted`).
     update_wanted: bool,
     last_update_check: Option<Instant>,
+    /// True after `Command::Pause`. It is not in the settings: a new start
+    /// of DriveCraft syncs again, so nobody forgets a pause for weeks.
+    paused: bool,
+    /// The accounts of the last `Event::Queue`.
+    queue: Vec<String>,
+    /// The volumes of the syncs that ended. See `traffic`.
+    ended: Traffic,
+    history: History,
+    /// The analysis of the disk. None while the user does not use it.
+    analysis: Option<Analysis>,
+    #[cfg(target_os = "macos")]
+    finder: Option<crate::ondemand::OnDemand>,
+    /// The folder with the files on demand of each account, from macOS.
+    locations: HashMap<String, PathBuf>,
 }
 
 /// The time between two update checks.
@@ -561,13 +912,14 @@ impl Engine {
         let private = make_private(&config);
         crate::settings::create_private_dir(&Settings::data_dir())?;
         let move_listings = !Settings::bisync_dir().exists();
+        stop_old_syncs();
         let rc = Rclone::start(
             &binary,
             &config,
             &Settings::rclone_cache_dir(),
             &Settings::log_file(),
             &Settings::session_file(),
-            &rclone_env(&settings),
+            &rclone_env(&settings, None),
         )?;
         let version = rc.version()?;
         emit.send(Event::Started {
@@ -619,13 +971,18 @@ impl Engine {
             .iter()
             .map(|a| (a.id.clone(), Runtime::new(&a.id)))
             .collect();
-        Ok(Engine {
+        let engine = Engine {
             rc,
             binary,
             settings,
             emit,
             self_tx,
-            sync: None,
+            rclone_number: 0,
+            syncs: Vec::new(),
+            freeing: Vec::new(),
+            checks: 0,
+            last_start: None,
+            asked: HashMap::new(),
             runtimes,
             restart_rclone: false,
             last_folder_check: Instant::now(),
@@ -636,11 +993,23 @@ impl Engine {
             rclone_exits: Vec::new(),
             update_wanted: crate::update::wanted(),
             last_update_check: None,
-        })
+            paused: false,
+            queue: Vec::new(),
+            ended: Traffic::default(),
+            history: History::load(&Settings::history_file()),
+            analysis: None,
+            #[cfg(target_os = "macos")]
+            finder: None,
+            locations: HashMap::new(),
+        };
+        engine.share_limits();
+        Ok(engine)
     }
 
     fn run(&mut self, rx: Receiver<Command>) {
         self.emit.send(Event::Settings(self.settings.clone()));
+        self.send_history();
+        let _ = std::fs::remove_file(Settings::disk_report_file());
         if let Some(remotes) = self.list_remotes() {
             // An account whose remote is not in the rclone file of DriveCraft
             // cannot sync. The user signs in again; the folder stays.
@@ -679,13 +1048,32 @@ impl Engine {
             }
             self.tick();
         }
-        if let Some(sync) = &self.sync {
-            let _ = self.rc.call("job/stop", json!({ "jobid": sync.job }));
-        }
+        let _ = self.history.save(&Settings::history_file());
+        self.freeing.clear(); // This stops their rclone.
+        let syncs = std::mem::take(&mut self.syncs);
+        let engine = &self;
+        // All at the same time: each rclone needs a moment to stop.
+        thread::scope(|scope| {
+            for mut sync in syncs {
+                // The same rules as for `stop_syncs`: the next start continues.
+                let backed_up = sync.backed_up || engine.back_up_lists(&sync);
+                let lists = engine.lists(&sync.account);
+                scope.spawn(move || {
+                    let _ = sync.rc.call("job/stop", json!({ "jobid": sync.job }));
+                    sync.rc.stop();
+                    if backed_up && let Some(session) = lists {
+                        crate::listings::discard(&Settings::bisync_dir(), &session);
+                    }
+                });
+            }
+        });
         // Dropping `self.rc` stops rclone.
     }
 
     fn handle(&mut self, cmd: Command) {
+        if let Command::DirListed { account, .. } | Command::AboutRead { account, .. } = &cmd {
+            self.asked.remove(account);
+        }
         match cmd {
             Command::AddAccount { provider, value } => self.connect_account(provider, value),
             Command::SignInAgain(id) => self.sign_in_again(&id, None),
@@ -755,8 +1143,38 @@ impl Engine {
                 name,
                 local_dir,
             } => self.report(|s| s.update_account(&account, name, local_dir)),
-            Command::ListDir { account, path } => {
-                let result = self.list_dir(&account, &path).map_err(|e| format!("{e:#}"));
+            Command::ListDir { account, path } => self.start_list_dir(account, path),
+            Command::ReadView { account, view } => self.read_view(account, view),
+            Command::ReadThumbnails { account, ids } => self.read_thumbnails(account, ids),
+            Command::Restore { account, id } => self.restore(account, id),
+            Command::HideRecent {
+                account,
+                file,
+                hide,
+            } => {
+                if let Some(a) = self.settings.account_mut(&account) {
+                    a.hide_recent(file, hide);
+                    self.save();
+                }
+            }
+            Command::DirListed {
+                account,
+                rclone,
+                path,
+                ..
+            } if rclone != self.rclone_number => self.start_list_dir(account, path),
+            Command::AboutRead { account, result } => self.about_read(&account, result),
+            Command::FoldersChecked {
+                account,
+                number,
+                result,
+            } => self.folders_checked(&account, number, result),
+            Command::DirListed {
+                account,
+                path,
+                result,
+                ..
+            } => {
                 if let Err(e) = &result {
                     self.check_sign_in(&account, e);
                 }
@@ -773,10 +1191,22 @@ impl Engine {
             } => {
                 if let Some(a) = self.settings.account_mut(&account) {
                     a.set_keep(&path, keep);
-                    self.save();
-                    self.check_local_folders(&account);
+                    self.selection_changed(&account);
                 }
             }
+            Command::SetKeepFile {
+                account,
+                name,
+                keep,
+            } => {
+                if let Some(a) = self.settings.account_mut(&account) {
+                    a.set_keep_file(&name, keep);
+                    self.selection_changed(&account);
+                }
+            }
+            Command::FreeUpSpace(paths) => self.keep_from_finder(&paths, false),
+            Command::AlwaysKeep(paths) => self.keep_from_finder(&paths, true),
+            Command::Link { target, action } => self.find_link(target, action),
             Command::KeepLocalOnly { account, name } => {
                 if is_safe_relative(&name)
                     && !name.contains('/')
@@ -787,12 +1217,105 @@ impl Engine {
                     self.check_local_folders(&account);
                 }
             }
+            Command::Pause => self.pause(),
+            Command::Resume => self.resume(),
+            Command::StopSync => {
+                for r in self.runtimes.values_mut() {
+                    r.requested = false;
+                    r.last_sync = Some(Instant::now());
+                    // A folder selection that waits does not start a sync.
+                    r.last_ok = false;
+                }
+                self.stop_syncs(Stop::End);
+            }
+            Command::SetLimits { upload, download } => {
+                self.settings.upload_limit = upload;
+                self.settings.download_limit = download;
+                self.save();
+                self.report(|s| s.apply_limits());
+            }
+            #[cfg(target_os = "macos")]
+            Command::StartFinder(group) => self.report(|s| s.start_finder(&group)),
+            #[cfg(target_os = "macos")]
+            Command::ShowInFinder { account, show } => {
+                if !show {
+                    self.folder_unlinked(&account);
+                }
+                if let Some(a) = self.settings.account_mut(&account) {
+                    a.in_finder = show;
+                    self.save();
+                    if !show {
+                        crate::ondemand::forget(&account);
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Command::LinkFolder { account, location } => {
+                self.locations.insert(account.clone(), location.clone());
+                if let Some(finder) = &self.finder {
+                    finder.set_root(&account, location.clone());
+                }
+                self.report(|s| s.link_folder(&account, &location));
+            }
+            Command::SetLocalSync { account, on } => {
+                if on && !self.folder_unlinked(&account) {
+                    return;
+                }
+                if let Some(a) = self.settings.account_mut(&account) {
+                    a.local_sync = on;
+                    self.save();
+                    if on {
+                        self.mark_due(&account);
+                    } else if self.removing.as_deref() != Some(&account)
+                        && let Some(i) = self.syncs.iter().position(|s| s.account == account)
+                    {
+                        self.stop_sync(i, Stop::End);
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            Command::StartFinder(_)
+            | Command::ShowInFinder { .. }
+            | Command::FreeInFinder { .. }
+            | Command::SetFinderMode { .. } => {}
+            #[cfg(target_os = "macos")]
+            Command::FreeInFinder { account, path } => {
+                self.report(|s| match (&s.finder, s.locations.get(&account)) {
+                    (Some(finder), Some(root)) => finder
+                        .free_path(&account, root, &path)
+                        .with_context(|| t("cannot free the space")),
+                    _ => Ok(()),
+                })
+            }
+            Command::AnalyzeDisk => self.analyze_disk(),
+            Command::StopAnalysis => {
+                if let Some(analysis) = &self.analysis
+                    && analysis.stop()
+                {
+                    self.emit.send(Event::DiskProgress(None));
+                }
+            }
+            Command::CloseAnalysis => self.close_analysis(),
+            Command::ListFolder(path) => self.list_folder(path),
+            Command::ReadLocalUse => {
+                self.read_disk();
+                self.read_local_use();
+            }
+            #[cfg(target_os = "macos")]
+            Command::SetFinderMode { account, id, mode } => self.report(|s| match &s.finder {
+                Some(finder) => finder
+                    .set_mode(&account, &id, mode)
+                    .with_context(|| t("cannot show your files in Finder")),
+                None => Ok(()),
+            }),
             Command::SyncNow => {
+                self.resume();
                 for r in self.runtimes.values_mut() {
                     r.last_sync = None;
                 }
             }
             Command::SyncAccount(id) => {
+                self.resume();
                 if let Some(r) = self.runtimes.get_mut(&id) {
                     r.last_sync = None;
                     r.requested = true;
@@ -807,8 +1330,13 @@ impl Engine {
                 }
             }
             Command::ConfirmSelection(id) => {
+                if !self.folder_unlinked(&id) {
+                    return;
+                }
                 if let Some(a) = self.settings.account_mut(&id) {
                     a.awaiting_selection = false;
+                    // **Start sync** asks for the sync of the local folder.
+                    a.local_sync = true;
                     self.save();
                     self.mark_due(&id);
                 }
@@ -1370,10 +1898,7 @@ impl Engine {
         }
         // A sync that runs uses the old sign-in. Its error would stop the
         // account again after a new sign-in that works.
-        if account
-            .as_deref()
-            .is_some_and(|id| self.sync.as_ref().is_some_and(|s| s.account == id))
-        {
+        if account.as_deref().is_some_and(|id| self.syncs(id)) {
             self.error(
                 account.as_deref(),
                 t("Wait until the sync is complete, then sign in again.").into(),
@@ -1392,14 +1917,6 @@ impl Engine {
             return;
         }
         let restart = !session_keys.is_empty() && account.is_some();
-        if restart && self.sync.is_some() {
-            // The new session needs a new rclone, and a sync uses it now.
-            self.error(
-                account.as_deref(),
-                t("Wait until the sync is complete, then sign in again.").into(),
-            );
-            return;
-        }
         if self.sign_in_runs() {
             return;
         }
@@ -1522,10 +2039,7 @@ impl Engine {
         }
         // A sync that runs uses the old sign-in. Its error would stop the
         // account again after a new sign-in that works.
-        if account
-            .as_deref()
-            .is_some_and(|id| self.sync.as_ref().is_some_and(|s| s.account == id))
-        {
+        if account.as_deref().is_some_and(|id| self.syncs(id)) {
             self.error(
                 account.as_deref(),
                 t("Wait until the sync is complete, then sign in again.").into(),
@@ -1976,7 +2490,7 @@ impl Engine {
         }
         // A sync that runs uses the old sign-in. Its error would stop the
         // account again after a new sign-in that works.
-        if account.is_some_and(|id| self.sync.as_ref().is_some_and(|s| s.account == id)) {
+        if account.is_some_and(|id| self.syncs(id)) {
             self.error(
                 account,
                 t("Wait until the sync is complete, then sign in again.").into(),
@@ -2452,9 +2966,8 @@ impl Engine {
             return;
         }
         // A cached remote can still have the old session. rclone keeps the
-        // session of some providers in memory, so it starts again (no sync
-        // runs: `sign_in_with_password` checks that).
-        if run.restart && self.sync.is_none() {
+        // session of some providers in memory, so it starts again.
+        if run.restart {
             self.restart_rclone();
         }
         if let Err(e) = self.keep_drive(&run) {
@@ -2688,9 +3201,24 @@ impl Engine {
             awaiting_selection: true,
             ..Account::default()
         };
+        // The OneDrive drive type (personal/business) decides whether rclone
+        // may use a Microsoft Graph upload session for multi-thread uploads.
+        // It lives in the rclone remote (`drive_type`), not in the account,
+        // so read it here and keep it on the account for the settings UI.
+        if account.provider == "onedrive"
+            && let Ok(remote) = self.rc.call("config/get", json!({ "name": id }))
+            && let Some(dt) = remote["drive_type"].as_str()
+        {
+            account.drive_type = dt.to_string();
+        }
         // An earlier account with the same remote can have left a file list.
         let _ = fs::remove_file(Settings::snapshot_file(&id));
+        let old_env = rclone_env(&self.settings, None).len();
         self.settings.accounts.push(account.clone());
+        // The first OneDrive account changes the options of rclone.
+        if rclone_env(&self.settings, None).len() != old_env {
+            self.restart_rclone = true;
+        }
         self.runtimes.insert(id.clone(), Runtime::new(&id));
         let mut top = self.list_dir(&id, "");
         if top
@@ -2815,7 +3343,9 @@ impl Engine {
         let Some(account) = self.settings.account(id).cloned() else {
             return Ok(());
         };
-        if !trash_folder {
+        // The link goes, not the files behind it. There is no local copy
+        // that the last sync must protect.
+        if self.unlink_folder(id)? || !trash_folder {
             return self.remove_account(id, false, &[]);
         }
         if account.needs_sign_in && !account.awaiting_selection {
@@ -2858,7 +3388,7 @@ impl Engine {
     /// `seen`: with `trash_folder`, the folders that the sign-out window
     /// listed as only on this computer.
     fn remove_account(&mut self, id: &str, trash_folder: bool, seen: &[String]) -> Result<()> {
-        if self.sync.as_ref().is_some_and(|s| s.account == id) {
+        if self.syncs(id) {
             bail!(t(
                 "Wait until the sync of this account is complete, then sign out."
             ));
@@ -2910,6 +3440,11 @@ impl Engine {
         self.remove_device_key(&account);
         self.settings.accounts.retain(|a| a.id != id);
         self.runtimes.remove(id);
+        self.history.forget(id);
+        let _ = self.history.save(&Settings::history_file());
+        self.send_history();
+        #[cfg(target_os = "macos")]
+        crate::ondemand::forget(id);
         let filters = Settings::filters_file(id);
         let mut md5 = filters.clone().into_os_string();
         md5.push(".md5");
@@ -3040,12 +3575,74 @@ impl Engine {
             self.settings.download_blocked_files = p.download_blocked_files;
             self.restart_rclone = true;
         }
+        if self.settings.perf.onedrive_chunk_size != p.perf.onedrive_chunk_size {
+            self.restart_rclone = true;
+        }
+        self.settings.perf = p.perf;
+        self.settings.free_unused = p.free_unused;
+        // Less than a week would free files that the user works with.
+        self.settings.free_unused_days = p.free_unused_days.max(7);
         self.save();
+    }
+
+    /// The local folder of an account without a local sync becomes a link to
+    /// its files on demand.
+    #[cfg(target_os = "macos")]
+    fn link_folder(&mut self, id: &str, location: &Path) -> Result<()> {
+        let Some(a) = self.settings.account(id) else {
+            return Ok(());
+        };
+        // A sync that stops can still write into the folder.
+        if !a.in_finder || a.local_sync || self.removing.as_deref() == Some(id) || self.syncs(id) {
+            return Ok(());
+        }
+        if !crate::cloud_link::is_link(&a.local_dir, &home()) {
+            check_local_dir(&a.local_dir, &home(), &self.settings.other_account_dirs(id))?;
+        }
+        let state =
+            crate::cloud_link::link(&a.local_dir, location, &home()).with_context(|| {
+                tf(
+                    "cannot create {folder}",
+                    &[("folder", &a.local_dir.display().to_string())],
+                )
+            })?;
+        self.emit.send(Event::FolderLink {
+            account: id.to_string(),
+            state,
+        });
+        Ok(())
+    }
+
+    /// Removes the link of `link_folder`. The folder is then missing, and the
+    /// next sync must not take that as a delete of all files. So that sync is
+    /// a resync, and the settings say so before the link goes.
+    fn unlink_folder(&mut self, id: &str) -> Result<bool> {
+        let Some(a) = self.settings.account_mut(id) else {
+            return Ok(false);
+        };
+        if !crate::cloud_link::is_link(&a.local_dir, &home()) {
+            return Ok(false);
+        }
+        a.needs_resync = true;
+        let dir = a.local_dir.clone();
+        self.settings.save()?;
+        Ok(crate::cloud_link::unlink(&dir, &home())?)
+    }
+
+    /// `unlink_folder` for a command: false after an error.
+    fn folder_unlinked(&mut self, id: &str) -> bool {
+        match self.unlink_folder(id) {
+            Ok(_) => true,
+            Err(e) => {
+                self.error(Some(id), format!("{e:#}"));
+                false
+            }
+        }
     }
 
     fn update_account(&mut self, id: &str, name: String, local_dir: PathBuf) -> Result<()> {
         let others = self.settings.other_account_dirs(id);
-        let syncing = self.sync.as_ref().is_some_and(|s| s.account == id);
+        let syncing = self.syncs(id);
         let Some(account) = self.settings.account(id).cloned() else {
             return Ok(());
         };
@@ -3063,6 +3660,7 @@ impl Engine {
                 ));
             }
             check_local_dir(&local_dir, &home(), &others)?;
+            self.unlink_folder(id)?;
             // The old folder stays as it is. The next sync fills the new folder.
             if let Some(a) = self.settings.account_mut(id) {
                 a.local_dir = local_dir.clone();
@@ -3108,16 +3706,21 @@ impl Engine {
         });
     }
 
-    /// Finds an rclone that stopped by itself, and starts it again (after
-    /// the running sync fails), or stops the engine when it stops too often.
+    /// Finds an rclone that stopped by itself, and starts it again, or
+    /// reports a fatal error when it stops too often.
     fn check_rclone(&mut self) {
         // After too many stops, the engine reported a fatal error once.
         if self.restart_rclone || self.rclone_exits.len() > MAX_RCLONE_EXITS {
             return;
         }
-        let Some(status) = self.rc.exited() else {
-            return;
-        };
+        if let Some(status) = self.rc.exited() {
+            self.restart_rclone = self.rclone_stopped(&status);
+        }
+    }
+
+    /// Reports an rclone that stopped by itself. Returns true when
+    /// DriveCraft starts it again: not after too many stops.
+    fn rclone_stopped(&mut self, status: &str) -> bool {
         let log = Settings::log_file();
         self.rclone_exits
             .retain(|t| t.elapsed() < RCLONE_EXIT_WINDOW);
@@ -3129,33 +3732,28 @@ impl Engine {
                  stop it. The details are in {file}.",
                 "rclone stopped {n} times in 10 minutes ({status}). Security software can \
                  stop it. The details are in {file}.",
-                &[
-                    ("status", &status.to_string()),
-                    ("file", &log.display().to_string()),
-                ],
+                &[("status", status), ("file", &log.display().to_string())],
             )));
-            return;
+            return false;
         }
         self.error(
             None,
             tf(
                 "rclone stopped ({status}). DriveCraft starts it again. The details are in {file}.",
-                &[
-                    ("status", &status.to_string()),
-                    ("file", &log.display().to_string()),
-                ],
+                &[("status", status), ("file", &log.display().to_string())],
             ),
         );
-        self.restart_rclone = true;
+        true
     }
 
     /// bisync refuses to start when an earlier run left its lock file, for
     /// example after a crash or a quit during a sync. Only one DriveCraft
-    /// runs, and it runs one sync at a time, so the lock is stale unless its
-    /// process still runs. DriveCraft writes an expired time into the lock:
+    /// runs, and it runs one sync of an account at a time, so the lock is
+    /// stale unless its process still runs. DriveCraft writes an expired time into the lock:
     /// then bisync recovers with its own rules (`recover`). Returns true
     /// when the sync can start again.
-    fn release_stale_lock(&mut self, id: &str, error: &str) -> bool {
+    /// `own` is the process of the sync that failed.
+    fn release_stale_lock(&mut self, id: &str, own: u32, error: &str) -> bool {
         let Some(lock) = stale_lock_path(error) else {
             return false;
         };
@@ -3171,7 +3769,7 @@ impl Engine {
         let pid = serde_json::from_str::<Value>(&text)
             .ok()
             .and_then(|v| v["PID"].as_str().and_then(|p| p.parse::<u32>().ok()));
-        if pid.is_some_and(|pid| pid != self.rc.pid() && process_runs(pid)) {
+        if pid.is_some_and(|pid| pid != own && process_runs(pid)) {
             return false;
         }
         let expired = json!({
@@ -3193,8 +3791,8 @@ impl Engine {
         true
     }
 
-    /// Starts rclone again with the options of the settings. Only call it
-    /// while no sync runs.
+    /// Starts `rc` again with the options of the settings. The syncs that
+    /// run have their own rclone.
     fn restart_rclone(&mut self) {
         self.restart_rclone = false;
         self.rc.stop();
@@ -3204,18 +3802,167 @@ impl Engine {
             &Settings::rclone_cache_dir(),
             &Settings::log_file(),
             &Settings::session_file(),
-            &rclone_env(&self.settings),
+            &rclone_env(&self.settings, None),
         ) {
             Ok(rc) => {
                 self.rc = rc;
-                // The old rclone and its jobs stopped.
+                self.rclone_number += 1;
+                self.share_limits();
+                #[cfg(target_os = "macos")]
+                if let Some(finder) = &self.finder {
+                    finder.set_client(self.rc.client());
+                }
                 for r in self.runtimes.values_mut() {
                     r.last_sync = None;
-                    r.job_lost = false;
                 }
             }
             Err(e) => self.emit.send(Event::Fatal(format!("{e:#}"))),
         }
+    }
+
+    /// Gives the speed limits to each rclone. They apply at once, also to the
+    /// transfers that run. The syncs share the limits in equal parts.
+    fn apply_limits(&self) -> Result<()> {
+        let (upload, download) = (self.settings.upload_limit, self.settings.download_limit);
+        set_limits(&self.rc, upload, download, 1)?;
+        for sync in &self.syncs {
+            set_limits(&sync.rc, upload, download, self.syncs.len() as u64)?;
+        }
+        Ok(())
+    }
+
+    /// The number of syncs changed, so the share of each one changes.
+    fn share_limits(&self) {
+        if (self.settings.upload_limit, self.settings.download_limit) != (0, 0)
+            && let Err(e) = self.apply_limits()
+        {
+            self.error(None, format!("{e:#}"));
+        }
+    }
+
+    fn analyze_disk(&mut self) {
+        let analysis = self.analysis.get_or_insert_default().clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let mut running = guard(&analysis.running);
+            if running.is_some() {
+                return;
+            }
+            *running = Some(stop.clone());
+        }
+        self.read_disk();
+        let accounts = self.settings.accounts.iter();
+        let places = crate::disk::Places {
+            home: home(),
+            accounts: accounts
+                .filter(|a| a.provider == "onedrive")
+                .flat_map(|a| {
+                    let location = self.locations.get(&a.id).cloned();
+                    location.into_iter().chain([a.local_dir.clone()])
+                })
+                .collect(),
+        };
+        let emit = self.emit.clone();
+        thread::spawn(move || {
+            // Only the current analysis sends something. A stopped one is no
+            // longer in `running`, also when a new one started.
+            let send = |event: Event, done: bool| {
+                let mut running = guard(&analysis.running);
+                if running.as_ref().is_some_and(|r| Arc::ptr_eq(r, &stop)) {
+                    emit.send(event);
+                    if done {
+                        *running = None;
+                    }
+                }
+            };
+            send(Event::DiskProgress(Some(0)), false);
+            let report = crate::disk::analyse(&places, &stop, |files| {
+                send(Event::DiskProgress(Some(files)), false);
+            });
+            if let Some(mut report) = report {
+                report.add_volumes();
+                let report = Arc::new(report);
+                if !stop.load(Ordering::Relaxed) {
+                    *guard(&analysis.report) = Some(report.clone());
+                }
+                send(Event::DiskReport(report), true);
+            } else {
+                send(Event::DiskProgress(None), true);
+            }
+            crate::storage::return_memory();
+        });
+    }
+
+    fn close_analysis(&mut self) {
+        if let Some(analysis) = self.analysis.take() {
+            analysis.stop();
+            *guard(&analysis.report) = None;
+            thread::spawn(crate::storage::return_memory);
+        }
+    }
+
+    fn list_folder(&self, path: PathBuf) {
+        let Some(analysis) = &self.analysis else {
+            return;
+        };
+        let Some(report) = guard(&analysis.report).clone() else {
+            return;
+        };
+        let emit = self.emit.clone();
+        thread::spawn(move || {
+            let result = report.list(&path).map_err(|e| e.to_string());
+            emit.send(Event::FolderList { path, result });
+        });
+    }
+
+    fn read_disk(&self) {
+        let (rc, emit) = (self.rc.client(), self.emit.clone());
+        thread::spawn(move || {
+            // rclone reads the disk of a local folder on each system.
+            let home = home().to_string_lossy().into_owned();
+            if let Ok(v) = rc.call("operations/about", json!({ "fs": home }))
+                && let (Some(total), Some(free)) = (v["total"].as_u64(), v["free"].as_u64())
+            {
+                emit.send(Event::Disk(crate::storage::Disk { total, free }));
+            }
+        });
+    }
+
+    /// Always answers, so that the UI can ask again.
+    fn read_local_use(&self) {
+        let accounts: Vec<(String, Vec<(PathBuf, bool)>)> = self
+            .settings
+            .accounts
+            .iter()
+            .map(|a| {
+                let mut places = Vec::new();
+                if a.in_finder
+                    && let Some(location) = self.locations.get(&a.id)
+                {
+                    places.push((location.clone(), true));
+                }
+                // The scan skips a link: its files are in the location.
+                places.push((a.local_dir.clone(), false));
+                (a.id.clone(), places)
+            })
+            .collect();
+        let emit = self.emit.clone();
+        thread::spawn(move || {
+            crate::storage::low_priority();
+            let used = accounts
+                .into_iter()
+                .map(|(account, places)| crate::storage::AccountUse {
+                    account,
+                    areas: places
+                        .iter()
+                        .filter_map(|(root, on_demand)| {
+                            crate::storage::scan(root, *on_demand, &AtomicBool::new(false))
+                        })
+                        .collect(),
+                })
+                .collect();
+            emit.send(Event::LocalUse(used));
+        });
     }
 
     fn refresh_about_all(&mut self) {
@@ -3230,14 +3977,28 @@ impl Engine {
         }
     }
 
+    /// Reads the storage of an account on a thread of its own: a provider
+    /// that limits the requests can need minutes.
     fn refresh_about(&mut self, id: &str) {
+        let Some(account) = self.settings.account(id) else {
+            return;
+        };
+        let (rc, tx) = (self.rc.client(), self.self_tx.clone());
+        let (account, fs) = (id.to_string(), account.remote_fs());
+        self.asked.insert(account.clone(), Instant::now());
+        thread::spawn(move || {
+            let result = rc
+                .call("operations/about", json!({ "fs": fs }))
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Command::AboutRead { account, result });
+        });
+    }
+
+    fn about_read(&mut self, id: &str, result: Result<Value, String>) {
         let Some(account) = self.settings.account(id).cloned() else {
             return;
         };
-        let e = match self
-            .rc
-            .call("operations/about", json!({ "fs": account.remote_fs() }))
-        {
+        let e = match result {
             Ok(v) => {
                 return self.emit.send(Event::About {
                     account: id.to_string(),
@@ -3245,7 +4006,7 @@ impl Engine {
                     total: v["total"].as_u64(),
                 });
             }
-            Err(e) => format!("{e:#}"),
+            Err(e) => e,
         };
         // rclone cannot read the storage of iCloud: DriveCraft asks Apple
         // with the saved session, on a thread of its own.
@@ -3300,28 +4061,115 @@ impl Engine {
         let Some(account) = self.settings.account(id) else {
             bail!(t("This account does not exist any more."));
         };
-        let v = self.rc.call(
-            "operations/list",
-            json!({ "fs": account.remote_fs(), "remote": path, "opt": { "dirsOnly": true } }),
-        )?;
-        // The SSH keys of an SFTP server never sync (`sftp::private_folders`).
-        let private = match path {
-            "" => crate::providers::provider(&account.provider)
-                .map_or(&[][..], |p| crate::sftp::private_folders(p.backend)),
-            _ => &[],
-        };
-        let mut names: Vec<String> = v["list"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|e| e["Name"].as_str().map(String::from))
-                    .filter(|name| !private.contains(&name.as_str()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        names.sort_by_key(|n| n.to_lowercase());
-        Ok(names)
+        list_folders(&self.rc.client(), account, path)
     }
+
+    /// Lists a folder on a thread of its own, so that a slow answer does not
+    /// stop the syncs and the other accounts. See `Command::DirListed`.
+    fn start_list_dir(&mut self, account: String, path: String) {
+        let rc = self.rc.client();
+        let (tx, rclone) = (self.self_tx.clone(), self.rclone_number);
+        let a = self.settings.account(&account).cloned();
+        self.asked.insert(account.clone(), Instant::now());
+        thread::spawn(move || {
+            let result = match &a {
+                Some(a) => list_entries(&rc, a, &path).map_err(|e| format!("{e:#}")),
+                None => Err(t("This account does not exist any more.").into()),
+            };
+            let _ = tx.send(Command::DirListed {
+                account,
+                path,
+                rclone,
+                result,
+            });
+        });
+    }
+
+    /// Reads a page on a thread of its own (`browse`).
+    fn read_view(&mut self, account: String, view: View) {
+        let emit = self.emit.clone();
+        let Some(a) = self.settings.account(&account).cloned() else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        if a.in_finder
+            && let Some(finder) = &self.finder
+        {
+            let browser = finder.browser();
+            thread::spawn(move || {
+                let result = browser.read(&account, &view);
+                emit.send(Event::View {
+                    account,
+                    view,
+                    result: result.map_err(|e| format!("{e:#}")),
+                });
+            });
+            return;
+        }
+        let rc = self.rc.client();
+        let history = self.history.entries().to_vec();
+        if matches!(view, View::Folder(_)) {
+            // A sync of this account waits for at most `ANSWER_TIME`.
+            self.asked.insert(account.clone(), Instant::now());
+        }
+        thread::spawn(move || {
+            let result = crate::browse::read(&rc, &a, &history, &view);
+            emit.send(Event::View {
+                account,
+                view,
+                result: result.map_err(|e| format!("{e:#}")),
+            });
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    fn read_thumbnails(&self, account: String, ids: Vec<String>) {
+        let Some(browser) = self.finder.as_ref().map(|f| f.browser()) else {
+            return;
+        };
+        let emit = self.emit.clone();
+        thread::spawn(move || {
+            let mut missing: BTreeSet<String> = ids.iter().cloned().collect();
+            // After an error, the page shows the icons of the files.
+            let _ = browser.thumbnails(&account, &ids, &mut |id, data| {
+                missing.remove(id);
+                emit.send(Event::Thumbnail {
+                    account: account.clone(),
+                    id: id.into(),
+                    data,
+                });
+            });
+            for id in missing {
+                emit.send(Event::Thumbnail {
+                    account: account.clone(),
+                    id,
+                    data: None,
+                });
+            }
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    fn restore(&self, account: String, id: String) {
+        let Some(browser) = self.finder.as_ref().map(|f| f.browser()) else {
+            return;
+        };
+        let emit = self.emit.clone();
+        thread::spawn(move || {
+            let result = browser.restore(&account, &id);
+            emit.send(Event::Restored {
+                account,
+                id,
+                result: result.map_err(|e| format!("{e:#}")),
+            });
+        });
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn read_thumbnails(&self, _account: String, _ids: Vec<String>) {}
+
+    #[cfg(not(target_os = "macos"))]
+    fn restore(&self, _account: String, _id: String) {}
 
     // ----- sync -----
 
@@ -3334,19 +4182,25 @@ impl Engine {
     fn tick(&mut self) {
         self.check_rclone();
         self.check_update();
-        if self.sync.is_some() {
-            self.poll_job();
-            return;
-        }
+        self.poll_syncs();
         if self.restart_rclone {
             self.restart_rclone();
-            return;
         }
         if self.last_folder_check.elapsed() >= Duration::from_secs(5) {
             self.check_all_local_folders();
         }
+        self.start_syncs();
+        self.report_queue();
+    }
+
+    fn start_syncs(&mut self) {
+        if self.last_start.is_some_and(|t| t.elapsed() < START_GAP) {
+            return;
+        }
         // An account that signs out syncs first, before the others.
-        if let Some(id) = self.removing.clone() {
+        if let Some(id) = self.removing.clone()
+            && !self.syncs(&id)
+        {
             // start_sync does nothing for these, so do not wait for ever.
             if self
                 .settings
@@ -3354,20 +4208,398 @@ impl Engine {
                 .is_none_or(|a| a.awaiting_selection || a.needs_sign_in)
             {
                 self.removing = None;
-            } else if self.signs_in_again(&id) {
-                return; // It waits for the end of the sign-in.
-            } else {
+            } else if !self.signs_in_again(&id) {
                 self.start_sync(&id);
                 return;
             }
         }
-        let interval = Duration::from_secs(self.settings.sync_interval_minutes.max(1) * 60);
-        let due = next_due(&self.settings.accounts, &self.runtimes, interval, |id| {
-            self.signs_in_again(id)
-        });
-        if let Some(id) = due.map(|a| a.id.clone()) {
+        // After the sign-out: the user asked for that last sync.
+        if self.paused {
+            return;
+        }
+        let free = |id: &String| {
+            self.asked
+                .get(id)
+                .is_none_or(|t| t.elapsed() >= ANSWER_TIME)
+        };
+        let settled = |id: &String| {
+            self.runtimes
+                .get(id)
+                .and_then(|r| r.selected)
+                .is_none_or(|t| t.elapsed() >= SELECTION_TIME)
+        };
+        let next = self.waiting().into_iter();
+        if let Some(id) = next.filter(settled).find(free) {
             self.start_sync(&id);
         }
+    }
+
+    /// True when a sync of this account runs.
+    fn syncs(&self, id: &str) -> bool {
+        self.syncs.iter().any(|s| s.account == id) || self.freeing.iter().any(|f| f.account == id)
+    }
+
+    fn poll_syncs(&mut self) {
+        let ids: Vec<String> = self.syncs.iter().map(|s| s.account.clone()).collect();
+        for id in &ids {
+            if let Some(i) = self.syncs.iter().position(|s| s.account == *id) {
+                let sync = self.syncs.remove(i);
+                if let Some(sync) = self.poll_job(sync) {
+                    self.syncs.insert(i, sync);
+                }
+            }
+        }
+        if !ids.is_empty() {
+            self.emit.send(Event::Traffic(self.traffic()));
+        }
+    }
+
+    /// The sum of all syncs.
+    fn traffic(&self) -> Traffic {
+        let mut all = self.ended;
+        if !self.syncs.is_empty() {
+            (all.uploaded, all.downloaded) = (0, 0);
+        }
+        for sync in &self.syncs {
+            let one = sync.meter.traffic();
+            all.upload_speed += one.upload_speed;
+            all.download_speed += one.download_speed;
+            all.uploaded += one.uploaded;
+            all.downloaded += one.downloaded;
+            all.total_uploaded += one.uploaded;
+            all.total_downloaded += one.downloaded;
+        }
+        all
+    }
+
+    /// The ids of the accounts that are due (`due`).
+    fn due(&self) -> Vec<String> {
+        let interval = Duration::from_secs(self.settings.sync_interval_minutes.max(1) * 60);
+        let due = due(&self.settings.accounts, &self.runtimes, interval, |id| {
+            self.signs_in_again(id)
+        });
+        due.into_iter().map(|a| a.id.clone()).collect()
+    }
+
+    /// The accounts that are due and do not sync yet.
+    fn waiting(&self) -> Vec<String> {
+        let mut due = self.due();
+        due.retain(|id| !self.syncs(id));
+        due
+    }
+
+    /// Sends the accounts that wait, when they change.
+    fn report_queue(&mut self) {
+        let queue = self.waiting();
+        if queue != self.queue {
+            self.queue.clone_from(&queue);
+            self.emit.send(Event::Queue(queue));
+        }
+    }
+
+    fn pause(&mut self) {
+        if !self.paused {
+            self.paused = true;
+            self.emit.send(Event::Paused(true));
+        }
+        self.stop_syncs(Stop::Pause);
+    }
+
+    fn resume(&mut self) {
+        if self.paused {
+            self.paused = false;
+            self.emit.send(Event::Paused(false));
+        }
+    }
+
+    /// Keeps the file lists of the last good sync before `job/stop`
+    /// (`listings::back_up`). Not for a resync: it makes new lists, and it
+    /// starts again.
+    fn back_up_lists(&self, sync: &RunningSync) -> bool {
+        !sync.resync
+            && self.settings.account(&sync.account).is_some_and(|a| {
+                crate::listings::back_up(
+                    &Settings::bisync_dir(),
+                    &session_name(&a.local_dir, &a.remote_fs()),
+                    sync.started,
+                )
+            })
+    }
+
+    /// The bisync session of an account.
+    fn lists(&self, id: &str) -> Option<String> {
+        self.settings
+            .account(id)
+            .map(|a| session_name(&a.local_dir, &a.remote_fs()))
+    }
+
+    /// Puts the lists aside that a stopped bisync wrote (`listings::discard`).
+    fn discard_lists(&self, id: &str) {
+        if let Some(session) = self.lists(id) {
+            crate::listings::discard(&Settings::bisync_dir(), &session);
+        }
+    }
+
+    /// Asks rclone to stop the syncs that run. `poll_job` sees the end of
+    /// each job and calls `sync_stopped`.
+    fn stop_syncs(&mut self, stop: Stop) {
+        for i in 0..self.syncs.len() {
+            self.stop_sync(i, stop);
+        }
+        // A check changes nothing on this computer, so it can stop at once.
+        let mut stopped: Vec<String> = self.freeing.drain(..).map(|f| f.account).collect();
+        for (id, r) in &mut self.runtimes {
+            if std::mem::take(&mut r.reselects) && !stopped.contains(id) {
+                stopped.push(id.clone());
+            }
+        }
+        for account in stopped {
+            if let Some(r) = self.runtimes.get_mut(&account) {
+                r.last_sync = (stop == Stop::End).then(Instant::now);
+                r.last_ok = false;
+            }
+            self.emit.send(Event::SyncStopped { account });
+        }
+    }
+
+    /// The user changed a switch of an account.
+    fn selection_changed(&mut self, id: &str) {
+        // The user changes the selection of a sync that runs: the next one
+        // starts after it, not after the interval.
+        let syncs = self.syncs(id);
+        if let Some(r) = self.runtimes.get_mut(id) {
+            r.requested |= syncs;
+            r.selected = Some(Instant::now());
+        }
+        self.save();
+        self.stop_for_selection(id);
+        self.check_local_folders(id);
+    }
+
+    /// A click in the context menu of Finder (`finder_menu`).
+    fn keep_from_finder(&mut self, paths: &[PathBuf], keep: bool) {
+        for (id, path) in crate::finder_menu::resolve(&self.settings, paths, keep) {
+            if let Some(a) = self.settings.account_mut(&id) {
+                a.set_keep_all(&path, keep);
+            }
+            // During a pause, the change waits for `Resume`.
+            if let Some(r) = self.runtimes.get_mut(&id) {
+                r.last_sync = None;
+                r.requested = true;
+            }
+            self.save();
+            self.stop_for_selection(&id);
+            self.check_local_folders(&id);
+        }
+    }
+
+    /// Asks OneDrive for a link on a thread of its own (`links`).
+    fn find_link(&self, target: Target, action: Action) {
+        let (account, path, id) = match target {
+            Target::Local(path) => match crate::finder_menu::item(&self.settings.accounts, &path) {
+                Some((account, path)) => (account, path, None),
+                None => {
+                    return self.emit.send(Event::Link {
+                        name: String::new(),
+                        action,
+                        result: Err(t("DriveCraft does not sync this item.").into()),
+                    });
+                }
+            },
+            Target::Item { account, id } => (account, String::new(), Some(id)),
+        };
+        let Some(account) = self.settings.account(&account).cloned() else {
+            return;
+        };
+        let (rc, emit) = (self.rc.client(), self.emit.clone());
+        thread::spawn(move || {
+            let result = crate::links::find(&rc, &account, &path, id.as_deref(), action);
+            let name = match &result {
+                // OneDrive names the top folder "root".
+                _ if path.is_empty() && id.is_none() => account.name.clone(),
+                Ok(link) => link.name.clone(),
+                Err(_) => path.rsplit('/').next().unwrap_or_default().into(),
+            };
+            emit.send(Event::Link {
+                name,
+                action,
+                result: result.map_err(|e| format!("{e:#}")),
+            });
+        });
+    }
+
+    /// Stops the sync of an account when the user switched off a folder that
+    /// it syncs, so that rclone downloads nothing that the user does not want.
+    fn stop_for_selection(&mut self, id: &str) {
+        let frees = !self.folders_to_free(id).is_empty();
+        if frees
+            && self.removing.as_deref() != Some(id)
+            && let Some(i) = self.syncs.iter().position(|s| s.account == id)
+            && self.syncs[i].stopping.is_none()
+        {
+            self.log(
+                Some(id),
+                t(
+                    "The folder selection changed. DriveCraft stops the downloads that you do \
+                   not need.",
+                )
+                .into(),
+            );
+            self.stop_sync(i, Stop::Reselect);
+        }
+    }
+
+    fn stop_sync(&mut self, i: usize, stop: Stop) {
+        {
+            if let Some(before) = &mut self.syncs[i].stopping {
+                *before = stop;
+                return;
+            }
+            let backed_up = self.back_up_lists(&self.syncs[i]);
+            let sync = &mut self.syncs[i];
+            sync.backed_up = backed_up;
+            let account = sync.account.clone();
+            if let Err(e) = sync.rc.call("job/stop", json!({ "jobid": sync.job })) {
+                // The job ended a moment ago, or rclone stopped: `poll_job` sees it.
+                self.error(Some(&account), format!("{e:#}"));
+                return;
+            }
+            sync.stopping = Some(stop);
+            sync.stop_asked = Instant::now();
+            self.emit.send(Event::SyncProgress {
+                account,
+                text: t("Stopping the sync…").into(),
+                fraction: None,
+                current: Vec::new(),
+                reading: Vec::new(),
+                waiting: 0,
+                stopping: true,
+            });
+        }
+    }
+
+    /// rclone stopped the sync that the user paused or stopped. The files
+    /// that it copied are complete: rclone removes the parts of the others.
+    /// The next sync continues from the file lists of the last good sync
+    /// (`listings::back_up`).
+    fn sync_stopped(&mut self, sync: RunningSync, stop: Stop) {
+        let id = sync.account.clone();
+        // A resync that did not end has no valid file lists. Its filter
+        // rules look like the ones of a complete resync, so mark it here.
+        if sync.resync
+            && let Some(a) = self.settings.account_mut(&id)
+            && !a.needs_resync
+        {
+            a.needs_resync = true;
+            self.save();
+        }
+        // Without this, the next sync reports the downloads as uploads.
+        if let Some(a) = self.settings.account(&id)
+            && let Some(last) = self
+                .runtimes
+                .get_mut(&id)
+                .and_then(|r| r.last_files.as_mut())
+            && !sync.live_paths.is_empty()
+        {
+            last.take_stamps(&take_files(a), |p| sync.live_paths.contains(&nfc(p)));
+            // Only for the activity list: the next sync writes it again.
+            let _ = last.save(&Settings::snapshot_file(&id));
+        }
+        if let Some(r) = self.runtimes.get_mut(&id) {
+            // After a pause, the account is due at once.
+            r.last_sync = (stop == Stop::End).then(Instant::now);
+            r.last_ok = false;
+            r.lists_unsure |= !sync.backed_up && !sync.resync;
+            r.reselects = stop == Stop::Reselect;
+        }
+        self.end_sync(sync);
+        if stop == Stop::Reselect {
+            // The UI shows the stop until the next sync starts.
+            return;
+        }
+        self.log(
+            Some(&id),
+            match stop {
+                Stop::Pause => t("The sync is paused. It continues when you resume it."),
+                Stop::End | Stop::Reselect => {
+                    t("You stopped the sync. The next sync continues it.")
+                }
+            }
+            .into(),
+        );
+        self.emit.send(Event::SyncStopped {
+            account: id.clone(),
+        });
+        if self.removing.as_deref() == Some(&id) {
+            self.removing = None;
+            self.removing_seen.clear();
+            let name = self
+                .settings
+                .account(&id)
+                .map(|a| a.name.clone())
+                .unwrap_or_default();
+            self.error(
+                Some(&id),
+                tf(
+                    "DriveCraft did not sign out of \"{name}\", because the last sync \
+                     stopped. The account and its folder stay.",
+                    &[("name", &name)],
+                ),
+            );
+        }
+        self.check_local_folders(&id);
+    }
+
+    /// A sync ended. Stops its rclone, keeps its volume, and saves the
+    /// history.
+    fn end_sync(&mut self, mut sync: RunningSync) {
+        sync.rc.stop();
+        sync.meter.stop();
+        let one = sync.meter.traffic();
+        (self.ended.uploaded, self.ended.downloaded) = (one.uploaded, one.downloaded);
+        self.ended.total_uploaded += one.uploaded;
+        self.ended.total_downloaded += one.downloaded;
+        self.emit.send(Event::Traffic(self.traffic()));
+        self.share_limits();
+        if let Err(e) = self.history.save(&Settings::history_file()) {
+            self.error(
+                None,
+                tf(
+                    "Cannot save the file list: {error}",
+                    &[("error", &format!("{e:#}"))],
+                ),
+            );
+        }
+    }
+
+    fn send_history(&self) {
+        self.emit
+            .send(Event::History(self.history.entries().to_vec()));
+    }
+
+    /// Reports the files that a sync changed, and adds them to the history.
+    fn files_changed(&mut self, account: &str, changes: Vec<FileChange>) {
+        if changes.is_empty() {
+            return;
+        }
+        let time = now();
+        self.history.add(
+            changes
+                .iter()
+                .map(|c| HistoryEntry {
+                    account: account.into(),
+                    path: c.path.clone(),
+                    kind: c.kind,
+                    error: None,
+                    time,
+                })
+                .collect(),
+        );
+        self.send_history();
+        self.emit.send(Event::FilesChanged {
+            account: account.into(),
+            changes,
+        });
     }
 
     /// True while the account signs in again. `config reconnect` can write
@@ -3379,7 +4611,7 @@ impl Engine {
     }
 
     fn start_sync(&mut self, id: &str) {
-        if self.sync.is_some() {
+        if self.syncs(id) {
             return; // The running sync sees the new settings when it ends.
         }
         let Some(a) = self.settings.account(id) else {
@@ -3387,6 +4619,10 @@ impl Engine {
         };
         if a.awaiting_selection {
             return; // The first sync waits for `Command::ConfirmSelection`.
+        }
+        // The last sync of a sign-out protects the local files.
+        if !a.local_sync && self.removing.as_deref() != Some(id) {
+            return;
         }
         if a.needs_sign_in || self.signs_in_again(id) {
             return; // It waits for `Command::SignInAgain`, or for its end.
@@ -3409,42 +4645,72 @@ impl Engine {
         if resync_due && !locked && !empty.is_empty() {
             self.drop_unpins(id, &empty);
         }
+        if let Some(r) = self.runtimes.get_mut(id) {
+            r.requested = false;
+            r.reselects = false;
+        }
+        if !locked && self.removing.as_deref() != Some(id) && self.free_folders(id) {
+            return; // `folders_checked` starts the sync.
+        }
         let Some(a) = self.settings.account(id) else {
             return;
         };
         // Before a switch change, sync once with the old selection, so that no
         // local change is lost. Without a previous sync (needs_resync) this is
         // only needed when a folder gets removed from this computer.
-        let phase = if a.has_pending() && (!a.needs_resync || !a.pending_unpin.is_empty()) {
+        let phase = if a.has_pending() && (!a.needs_resync || a.removes_folders()) {
             Phase::Pre
         } else {
             if a.has_pending() {
-                self.apply_pending(id);
+                self.apply_pending(id, None);
             }
             Phase::Main {
                 resync: self.settings.account(id).is_some_and(|a| a.needs_resync),
             }
         };
-        self.sync = Some(RunningSync::new(id));
-        if let Some(r) = self.runtimes.get_mut(id) {
-            r.requested = false;
-        }
-        if let Err(e) = self.start_bisync(phase) {
-            self.sync = None;
-            if let Some(r) = self.runtimes.get_mut(id) {
-                r.last_sync = Some(Instant::now());
+        self.last_start = Some(Instant::now());
+        let provider = self.settings.account(id).map(|a| a.provider.clone());
+        let rc = Rclone::start(
+            &self.binary,
+            &Settings::rclone_config_file(),
+            &Settings::rclone_cache_dir(),
+            &Settings::log_file(),
+            &Settings::sync_session_file(id),
+            &rclone_env(&self.settings, provider.as_deref()),
+        );
+        let failed = match rc {
+            Ok(rc) => {
+                let mut sync = RunningSync::new(id, rc);
+                // Before the job: a new rclone has no speed limit.
+                let (upload, download) = (self.settings.upload_limit, self.settings.download_limit);
+                let parts = self.syncs.len() as u64 + 1;
+                let started = match (upload, download) {
+                    (0, 0) => Ok(()),
+                    _ => set_limits(&sync.rc, upload, download, parts),
+                }
+                .and_then(|()| self.start_bisync(&mut sync, phase));
+                match started {
+                    Ok(()) => {
+                        self.syncs.push(sync);
+                        self.share_limits();
+                        return;
+                    }
+                    Err(e) => {
+                        self.end_sync(sync);
+                        e
+                    }
+                }
             }
-            self.finish(id, false, format!("{e:#}"));
+            Err(e) => e,
+        };
+        if let Some(r) = self.runtimes.get_mut(id) {
+            r.last_sync = Some(Instant::now());
         }
+        self.finish(id, false, format!("{failed:#}"));
     }
 
-    fn start_bisync(&mut self, phase: Phase) -> Result<()> {
-        let id = self
-            .sync
-            .as_ref()
-            .with_context(|| t("no sync runs"))?
-            .account
-            .clone();
+    fn start_bisync(&mut self, sync: &mut RunningSync, phase: Phase) -> Result<()> {
+        let id = sync.account.clone();
         let a = self
             .settings
             .account(&id)
@@ -3522,6 +4788,7 @@ impl Engine {
             resync
         };
         let files_before = take_files(&a);
+        let started = SystemTime::now();
         let mut params = json!({
             "path1": a.local_dir,
             "path2": a.remote_fs(),
@@ -3530,6 +4797,9 @@ impl Engine {
             // also with `--cache-dir` on rcd (tested with v1.76.0).
             "workdir": Settings::bisync_dir(),
             "resync": resync,
+            // Only the selected folders: the filter rules apply to them too.
+            // rclone removes a folder only when it is empty.
+            "createEmptySrcDirs": a.syncs_empty_folders(),
             "_async": true,
             // bisync renews its lock file every minute while it runs. After
             // an interruption (a crash, a quit during a sync), the lock is
@@ -3555,14 +4825,47 @@ impl Engine {
             params["conflictLoser"] = json!("num");
             params["_config"] = json!({ "SuffixKeepExtension": true });
         }
+        // Apply the transfer engine tuning (`Settings::perf`) so a large sync
+        // uses more of the Microsoft Graph quota instead of rclone's defaults.
+        // `_config` may not exist yet: a resync branch never sets it. Create
+        // it so the perf flags always land in an object. This block overrides
+        // rclone flags for this one job only.
+        let perf = self.settings.perf.clone();
+        let cfg = params.as_object_mut().expect("params is a JSON object");
+        let cfg = cfg
+            .entry("_config")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .expect("_config is a JSON object");
+        // Keep the default conflict rule when the perf block creates _config.
+        cfg.entry("SuffixKeepExtension".to_string())
+            .or_insert_with(|| json!(true));
+        cfg.insert("Transfers".to_string(), json!(perf.transfers));
+        cfg.insert("Checkers".to_string(), json!(perf.checkers));
+        cfg.insert("FastList".to_string(), json!(true));
+        cfg.insert("Retries".to_string(), json!(perf.retries));
+        cfg.insert("LowLevelRetries".to_string(), json!(perf.low_level_retries));
+        // The request rate is an option of the whole rclone: `rclone_env`.
+        // Download a large file in parts, on more than one connection: see
+        // `rclone_env`. rclone uploads to OneDrive in one stream always. The
+        // default of rclone is parts only for files from 256 MiB.
+        if a.provider == "onedrive" {
+            cfg.insert(
+                "MultiThreadStreams".to_string(),
+                json!(perf.multi_thread_streams),
+            );
+            cfg.insert("MultiThreadCutoff".to_string(), json!("16Mi"));
+            cfg.insert("MultiThreadChunkSize".to_string(), json!("4Mi"));
+        }
+        // A Storage Box accepts 10 connections: rclone opens one for each
+        // checker and each transfer (8 + 4). Hetzner advises fewer. This runs
+        // after the perf tuning so the lower checker cap always wins.
         if a.provider == "sftp" && self.on_storage_box(&a.id) {
-            // A Storage Box accepts 10 connections. rclone opens one for each
-            // checker and each transfer (8 + 4). Hetzner advises fewer.
-            params["_config"]["Checkers"] = json!(4);
+            cfg.insert("Checkers".to_string(), json!(4));
         }
         // Without a job ID, rclone can have started the job anyway (for
         // example, the answer did not arrive): the same as a lost job.
-        let job = match self.rc.call("sync/bisync", params) {
+        let job = match sync.rc.call("sync/bisync", params) {
             Ok(v) => v["jobid"]
                 .as_i64()
                 .with_context(|| t("rclone did not return a job id")),
@@ -3577,11 +4880,15 @@ impl Engine {
                 return Err(e);
             }
         };
-        if let Some(sync) = self.sync.as_mut() {
-            sync.job = job;
-            sync.phase = phase;
-            sync.files_before = Some(files_before);
-        }
+        sync.job = job;
+        sync.phase = phase;
+        sync.resync = resync;
+        sync.started = started;
+        self.emit.send(Event::SyncFolders {
+            account: id.clone(),
+            folders: folder_sizes(&a, &files_before),
+        });
+        sync.files_before = Some(files_before);
         let text = if resync {
             t("Preparing a full sync…")
         } else {
@@ -3592,52 +4899,120 @@ impl Engine {
             text: text.into(),
             fraction: None,
             current: Vec::new(),
+            reading: Vec::new(),
+            waiting: 0,
+            stopping: false,
         });
         Ok(())
     }
 
-    fn poll_job(&mut self) {
-        let Some(sync) = &self.sync else { return };
+    /// Reads the state of a sync. Returns the sync while it runs.
+    fn poll_job(&mut self, mut sync: RunningSync) -> Option<RunningSync> {
         let (id, job, phase) = (sync.account.clone(), sync.job, sync.phase);
-        let status = match self.rc.call("job/status", json!({ "jobid": job })) {
+        let stopping = sync.stopping;
+        let status = match sync.rc.call("job/status", json!({ "jobid": job })) {
             Ok(v) => v,
             Err(e) => {
                 if let Some(r) = self.runtimes.get_mut(&id) {
                     r.job_lost = true;
                 }
-                self.sync = None;
+                let exited = sync.rc.exited();
+                self.end_sync(sync);
+                // An rclone that stopped by itself: the sync starts again.
+                let again = exited.is_some_and(|status| self.rclone_stopped(&status));
+                if let Some(r) = self.runtimes.get_mut(&id) {
+                    r.last_sync = (!again).then(Instant::now);
+                }
                 self.finish(&id, false, format!("{e:#}"));
-                return;
+                return None;
             }
         };
         let finished = status["finished"].as_bool().unwrap_or(false);
-        self.report_transfers();
+        self.report_transfers(&mut sync);
         let remote = self
             .settings
             .account(&id)
             .map(Account::remote_fs)
             .unwrap_or_default();
+        if !finished
+            && let Some(stop) = stopping
+            && sync.stop_asked.elapsed() > STOP_LIMIT
+        {
+            // rclone sleeps. Without its process, the lock is stale.
+            sync.rc.stop();
+            if let Some(a) = self.settings.account(&id) {
+                let session = session_name(&a.local_dir, &a.remote_fs());
+                let _ = fs::remove_file(Settings::bisync_dir().join(format!("{session}.lck")));
+            }
+            if sync.backed_up {
+                self.discard_lists(&id);
+            }
+            self.sync_stopped(sync, stop);
+            return None;
+        }
         if !finished {
-            if let Ok(st) = self
+            if let Ok(st) = sync
                 .rc
                 .call("core/stats", json!({ "group": format!("job/{job}") }))
             {
-                let (text, fraction, current) = progress(&st, &remote);
+                let (up, down) = running_bytes(&st, &remote);
+                sync.meter.record(Instant::now(), up, down);
+                if stopping.is_some() {
+                    return Some(sync); // `stop_syncs` sent the state.
+                }
+                let (mut text, fraction, current) = progress(&st, &remote);
+                let count = |k: &str| st[k].as_u64().unwrap_or(0);
+                let counters = ["bytes", "checks", "transfers", "listed", "errors"].map(count);
+                if sync.counters != counters {
+                    sync.counters = counters;
+                    sync.counters_changed = Instant::now();
+                } else if sync.counters_changed.elapsed() > WAIT_NOTICE
+                    && let Some(p) = self
+                        .settings
+                        .account(&id)
+                        .and_then(|a| crate::providers::provider(&a.provider))
+                {
+                    text = tf(
+                        "Waiting for {provider}. It can limit the requests for some minutes.",
+                        &[("provider", p.label)],
+                    );
+                }
+                let waiting = count("totalTransfers")
+                    .saturating_sub(count("transfers") + current.len() as u64);
                 self.emit.send(Event::SyncProgress {
                     account: id,
                     text,
                     fraction,
                     current,
+                    reading: sync.reading.clone(),
+                    waiting,
+                    stopping: false,
                 });
             }
-            return;
+            return Some(sync);
         }
         if let Some(r) = self.runtimes.get_mut(&id) {
             r.last_sync = Some(Instant::now());
         }
-        if !status["success"].as_bool().unwrap_or(false) {
-            let transfer_limit = self.sync.as_ref().is_some_and(|s| s.transfer_limit);
-            let newly_blocked = self.sync.take().map_or(0, |s| s.newly_blocked);
+        let success = status["success"].as_bool().unwrap_or(false);
+        // A complete `Phase::Pre` also stops here: the new selection applies
+        // in the next sync, after a new `Phase::Pre`.
+        // After a stop, a success is not always a complete sync: rclone can skip
+        // the copies (`listings::discard`). Only a sync that wrote its lists
+        // before the stop is complete: then there is no backup.
+        if let Some(stop) = stopping
+            && (!success || sync.resync || sync.backed_up || phase == Phase::Pre)
+        {
+            if sync.backed_up {
+                self.discard_lists(&id);
+            }
+            self.sync_stopped(sync, stop);
+            return None;
+        }
+        if !success {
+            let (transfer_limit, newly_blocked) = (sync.transfer_limit, sync.newly_blocked);
+            let pid = sync.rc.pid();
+            self.end_sync(sync);
             if newly_blocked > 0 {
                 // The filter rules exclude the new blocked files now. Their
                 // number is finite, so this cannot repeat for ever.
@@ -3650,7 +5025,7 @@ impl Engine {
                     .into(),
                 );
                 self.start_sync(&id);
-                return;
+                return None;
             }
             // A folder that the provider does not let rclone read stops each
             // sync, for example the Personal Vault of OneDrive (issue #26).
@@ -3676,7 +5051,7 @@ impl Engine {
                     &[("provider", &provider), ("folder", &folder)],
                 );
                 self.finish(&id, false, message);
-                return;
+                return None;
             } else if let Some(folder) = unreadable_folder(&status)
                 && let Some(a) = self.settings.account_mut(&id)
                 && a.provider == "onedrive"
@@ -3693,12 +5068,12 @@ impl Engine {
                     ),
                 );
                 self.start_sync(&id);
-                return;
+                return None;
             }
             let err = status["error"].as_str().unwrap_or("unknown error");
-            if self.release_stale_lock(&id, err) {
+            if self.release_stale_lock(&id, pid, err) {
                 self.start_sync(&id);
-                return;
+                return None;
             }
             // After a released lock, bisync recovers from its backup lists.
             // Without them (an account that synced only once), it asks for
@@ -3720,7 +5095,7 @@ impl Engine {
                     .into(),
                 );
                 self.start_sync(&id);
-                return;
+                return None;
             }
             // The job error is only "bisync aborted". The cause is in the
             // output of bisync, for example a revoked S3 key.
@@ -3734,23 +5109,28 @@ impl Engine {
                 None => tf("The sync failed: {error}", &[("error", err)]),
             };
             self.finish(&id, false, message);
-            return;
+            return None;
         }
         if let Some(r) = self.runtimes.get_mut(&id) {
             r.lock_released = false;
         }
-        self.report_changes();
+        let before = sync.files_before.clone().filter(|_| phase == Phase::Pre);
+        self.report_changes(&mut sync);
         match phase {
             Phase::Pre => {
                 if let Some(a) = self.settings.account_mut(&id) {
                     a.needs_resync = false;
                 }
-                self.apply_pending(&id);
+                self.apply_pending(&id, before.as_ref());
                 self.check_local_folders(&id);
                 let resync = self.settings.account(&id).is_some_and(|a| a.needs_resync);
-                if let Err(e) = self.start_bisync(Phase::Main { resync }) {
-                    self.sync = None;
-                    self.finish(&id, false, format!("{e:#}"));
+                match self.start_bisync(&mut sync, Phase::Main { resync }) {
+                    Ok(()) => Some(sync),
+                    Err(e) => {
+                        self.end_sync(sync);
+                        self.finish(&id, false, format!("{e:#}"));
+                        None
+                    }
                 }
             }
             Phase::Main { resync } => {
@@ -3760,7 +5140,8 @@ impl Engine {
                     }
                     self.save();
                 }
-                let changed = self.sync.take().map_or(0, |s| s.changed_count);
+                let changed = sync.changed_count;
+                self.end_sync(sync);
                 let message = match changed {
                     0 => t("The sync is complete. Nothing changed.").to_string(),
                     n => tn(
@@ -3770,6 +5151,7 @@ impl Engine {
                     ),
                 };
                 self.finish(&id, true, message);
+                None
             }
         }
     }
@@ -3785,10 +5167,13 @@ impl Engine {
         let dir = a.local_dir.clone();
         for (folder, result) in results {
             match result {
-                Ok(()) => self.log(
-                    Some(id),
-                    tf("\"{folder}\" is now only online.", &[("folder", &folder)]),
-                ),
+                Ok(()) => {
+                    self.remove_empty_parents(id, &dir, &folder);
+                    self.log(
+                        Some(id),
+                        tf("\"{folder}\" is now only online.", &[("folder", &folder)]),
+                    );
+                }
                 // The folder still waits for the sync with the old selection.
                 Err(e) => self.error(
                     Some(id),
@@ -3805,26 +5190,303 @@ impl Engine {
         self.save();
     }
 
+    /// The folders and root files that sync now and that the user switched
+    /// off, without the
+    /// ones that need the full sync (`Runtime::not_free`).
+    fn folders_to_free(&self, id: &str) -> Vec<String> {
+        let (Some(a), Some(r)) = (self.settings.account(id), self.runtimes.get(id)) else {
+            return Vec::new();
+        };
+        a.switched_off()
+            .filter(|p| !r.not_free.contains(*p))
+            .cloned()
+            .collect()
+    }
+
+    /// Removes the local copies of the folders that the user switched off,
+    /// without a full sync before (`free`). Returns true when a check of
+    /// their files started: `folders_checked` then goes on.
+    fn free_folders(&mut self, id: &str) -> bool {
+        let folders = self.folders_to_free(id);
+        let Some(a) = self.settings.account(id) else {
+            return false;
+        };
+        let usable = a.local_dir.is_dir()
+            && check_local_dir(&a.local_dir, &home(), &self.settings.other_account_dirs(id))
+                .is_ok();
+        let removed = a.clone().apply_some(&folders);
+        if folders.is_empty() || !usable {
+            return false;
+        }
+        if removed
+            .iter()
+            .any(|r| !is_safe_relative(&r.path) || link_on_path(&a.local_dir, &r.path))
+        {
+            return false;
+        }
+        let rules = a.filter_rules(self.settings.download_blocked_files);
+        let mut md5 = Settings::filters_file(id).into_os_string();
+        md5.push(".md5");
+        let stored = fs::read_to_string(md5).ok();
+        let good = !a.needs_resync
+            && self.runtimes.get(id).is_some_and(|r| !r.lists_unsure)
+            && filters_match_last_resync(&rules, stored.as_deref());
+        let lists = good
+            .then(|| {
+                let session = session_name(&a.local_dir, &a.remote_fs());
+                free::read_lists(&Settings::bisync_dir(), &session)
+            })
+            .flatten();
+        let keep_lists = lists.is_some();
+        let plan = Plan::new(a, removed, lists);
+        if plan.is_proved() {
+            self.remove_folders(id, &plan, &folders, keep_lists);
+            return false;
+        }
+        let provider = a.provider.clone();
+        let rc = Rclone::start(
+            &self.binary,
+            &Settings::rclone_config_file(),
+            &Settings::rclone_cache_dir(),
+            &Settings::log_file(),
+            &Settings::sync_session_file(id),
+            &rclone_env(&self.settings, Some(&provider)),
+        )
+        .and_then(|rc| {
+            let (upload, download) = (self.settings.upload_limit, self.settings.download_limit);
+            let parts = self.syncs.len() as u64 + 1;
+            set_limits(&rc, upload, download, parts).map(|()| rc)
+        });
+        let rc = match rc {
+            Ok(rc) => rc,
+            Err(e) => {
+                if let Some(r) = self.runtimes.get_mut(id) {
+                    r.last_sync = Some(Instant::now());
+                }
+                self.finish(id, false, format!("{e:#}"));
+                return true;
+            }
+        };
+        self.last_start = Some(Instant::now());
+        self.checks += 1;
+        let (client, plan, number) = (rc.client(), Arc::new(plan), self.checks);
+        self.freeing.push(Freeing {
+            account: id.into(),
+            number,
+            rc,
+            plan: plan.clone(),
+            keep_lists,
+        });
+        self.emit.send(Event::SyncProgress {
+            account: id.into(),
+            text: t("Checking the folders that you switched off…").into(),
+            fraction: None,
+            current: Vec::new(),
+            reading: Vec::new(),
+            waiting: 0,
+            stopping: false,
+        });
+        let (tx, account) = (self.self_tx.clone(), id.to_string());
+        let names = Settings::dir().join(format!("uploads-{id}.txt"));
+        thread::spawn(move || {
+            let result = plan.check(&client, &names).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Command::FoldersChecked {
+                account,
+                number,
+                result,
+            });
+        });
+        true
+    }
+
+    /// The check of `free_folders` ended.
+    fn folders_checked(&mut self, id: &str, number: u64, result: Result<BTreeSet<String>, String>) {
+        let Some(i) = self.freeing.iter().position(|f| f.number == number) else {
+            return; // The user stopped it.
+        };
+        let mut check = self.freeing.remove(i);
+        check.rc.stop();
+        let not_free = match result {
+            Ok(folders) => folders,
+            Err(e) => {
+                if let Some(r) = self.runtimes.get_mut(id) {
+                    r.last_sync = Some(Instant::now());
+                }
+                self.finish(id, false, tf("The sync failed: {error}", &[("error", &e)]));
+                return;
+            }
+        };
+        for folder in &not_free {
+            self.log(
+                Some(id),
+                tf(
+                    "A file in \"{folder}\" changed on this computer and online. DriveCraft \
+                     syncs this folder before it removes the copy.",
+                    &[("folder", folder)],
+                ),
+            );
+        }
+        // Only the folders that the user did not switch on again.
+        let mut free = self.folders_to_free(id);
+        free.retain(|p| check.plan.removed.iter().any(|r| r.path == *p) && !not_free.contains(p));
+        if let Some(r) = self.runtimes.get_mut(id) {
+            r.not_free.extend(not_free);
+            r.requested = true;
+        }
+        // A file that changes all the time must not stop the syncs.
+        if !self.remove_folders(id, &check.plan, &free, check.keep_lists)
+            && let Some(r) = self.runtimes.get_mut(id)
+        {
+            r.not_free.extend(free);
+        }
+    }
+
+    /// Applies the switch-off of `folders` and removes their local copies.
+    /// `plan` proved that their files are online. With `keep_lists`, the file
+    /// lists of bisync only forget the folders: the next sync is a normal one.
+    /// Returns false when nothing changed, because the folders are different
+    /// now.
+    fn remove_folders(
+        &mut self,
+        id: &str,
+        plan: &Plan,
+        folders: &[String],
+        keep_lists: bool,
+    ) -> bool {
+        let blocked = self.settings.download_blocked_files;
+        let Some(a) = self.settings.account_mut(id) else {
+            return false;
+        };
+        let old = a.clone();
+        let removed = a.apply_some(folders);
+        // A file changed after the check, or the selection is different now.
+        let same = removed.iter().all(|r| plan.removed.contains(r));
+        if removed.is_empty() || !same || !plan.is_current(&removed) {
+            *a = old;
+            return false;
+        }
+        // `needs_resync` is on the disk before a file goes. After a crash, a
+        // resync deletes nothing online.
+        if let Err(e) = self.settings.save() {
+            if let Some(a) = self.settings.account_mut(id) {
+                *a = old;
+            }
+            self.error(Some(id), format!("{e:#}"));
+            return false;
+        }
+        for r in &removed {
+            match plan.remove(r) {
+                Ok(()) => {
+                    self.remove_empty_parents(id, &plan.local_dir, &r.path);
+                    self.log(
+                        Some(id),
+                        tf("\"{folder}\" is now only online.", &[("folder", &r.path)]),
+                    );
+                }
+                Err(e) => self.error(
+                    Some(id),
+                    tf(
+                        "Cannot remove {folder}: {error}",
+                        &[
+                            (
+                                "folder",
+                                &plan.local_dir.join(&r.path).display().to_string(),
+                            ),
+                            ("error", &e.to_string()),
+                        ],
+                    ),
+                ),
+            }
+        }
+        if keep_lists && let Some(a) = self.settings.account_mut(id) {
+            let session = session_name(&a.local_dir, &a.remote_fs());
+            let mut md5 = Settings::filters_file(id).into_os_string();
+            md5.push(".md5");
+            let kept = free::forget(&Settings::bisync_dir(), &session, a).and_then(|()| {
+                let sum = filters_md5(&a.filter_rules(blocked));
+                craft_atomic::atomic_write(Path::new(&md5), sum.as_bytes())?;
+                Ok(())
+            });
+            // Without the lists, the next sync compares all files again.
+            a.needs_resync = kept.is_err();
+        }
+        self.save();
+        self.emit.send(Event::Settings(self.settings.clone()));
+        self.check_local_folders(id);
+        true
+    }
+
     /// Applies the switch changes of an account. The local copies of
     /// folders that no longer sync are deleted. A successful sync ran
-    /// before this, so the files are also online.
-    fn apply_pending(&mut self, id: &str) {
+    /// before this, so the files are also online. `before` has the local
+    /// files at the start of that sync: a folder with a change since then
+    /// waits for the next sync, because the change can be only here.
+    fn apply_pending(&mut self, id: &str, before: Option<&Snapshot>) {
         let Some(a) = self.settings.account_mut(id) else {
             return;
         };
+        let changed: Vec<String> = match before {
+            Some(before) => {
+                let changes = diff(
+                    before,
+                    &take_files(a),
+                    ChangeKind::Uploaded,
+                    ChangeKind::DeletedHere,
+                );
+                let changed = |path: &str| {
+                    let path = nfc(path);
+                    let folder = format!("{path}/");
+                    changes.iter().any(|c| {
+                        let file = nfc(&c.path);
+                        c.kind == ChangeKind::Uploaded
+                            && (file == path || file.starts_with(&folder))
+                    })
+                };
+                a.pending_unpin
+                    .iter()
+                    .chain(&a.pending_files_off)
+                    .filter(|p| changed(p))
+                    .cloned()
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        let waiting = a.take_pending(&changed);
         let removed = a.apply_pending();
+        a.put_back(waiting);
         let dir = a.local_dir.clone();
-        for path in removed {
+        let removed: Vec<(Removed, Vec<PathBuf>)> = removed
+            .into_iter()
+            .map(|r| {
+                let copies = match r.file {
+                    true => a.local_file_forms(&r.path).collect(),
+                    false => Vec::new(),
+                };
+                (r, copies)
+            })
+            .collect();
+        for (Removed { path, stays, file }, copies) in removed {
             if !is_safe_relative(&path) {
                 continue;
             }
             let local = dir.join(&path);
-            if local.exists() {
-                match fs::remove_dir_all(&local) {
-                    Ok(()) => self.log(
-                        Some(id),
-                        tf("\"{folder}\" is now only online.", &[("folder", &path)]),
-                    ),
+            if !copies.is_empty() || (!file && local.exists()) {
+                let result = match file {
+                    // Two forms can be one file: the second one is gone then.
+                    true => copies.iter().try_for_each(|c| match fs::remove_file(c) {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                        other => other,
+                    }),
+                    false => remove_except(&dir, &path, &stays),
+                };
+                match result {
+                    Ok(()) => {
+                        self.remove_empty_parents(id, &dir, &path);
+                        self.log(
+                            Some(id),
+                            tf("\"{folder}\" is now only online.", &[("folder", &path)]),
+                        );
+                    }
                     Err(e) => self.error(
                         Some(id),
                         tf(
@@ -3841,18 +5503,26 @@ impl Engine {
         self.save();
     }
 
+    /// `remove_empty_parents`, but not in a folder that syncs.
+    fn remove_empty_parents(&self, id: &str, dir: &Path, path: &str) {
+        let in_synced = path
+            .rsplit_once('/')
+            .zip(self.settings.account(id))
+            .is_some_and(|((parent, _), a)| a.keeps(parent));
+        if !in_synced {
+            remove_empty_parents(dir, path);
+        }
+    }
+
     // ----- file changes -----
 
     /// Reports the files that the running job copied since the last call,
     /// and the files that it could not copy. rclone names the source and the
     /// destination of each copy, so the direction is known. Deletes come
     /// only from the file lists, in `report_changes`.
-    fn report_transfers(&mut self) {
-        let Some(sync) = self.sync.as_mut() else {
-            return;
-        };
+    fn report_transfers(&mut self, sync: &mut RunningSync) {
         let id = sync.account.clone();
-        let Ok(v) = self.rc.call(
+        let Ok(v) = sync.rc.call(
             "core/transferred",
             json!({ "group": format!("job/{}", sync.job) }),
         ) else {
@@ -3864,6 +5534,13 @@ impl Engine {
             .map(Account::remote_fs)
             .unwrap_or_default();
         let live = live_transfers(&v, &remote, &mut sync.live_seen);
+        let reading = compared(&v);
+        if !reading.is_empty() {
+            sync.reading = reading;
+        }
+        sync.meter.finished(live.uploaded, live.downloaded);
+        let mut failed = Vec::new();
+        let time = now();
         let mut messages = Vec::new();
         let mut errors = Vec::new();
         let mut settings_changed = false;
@@ -3872,7 +5549,18 @@ impl Engine {
             return;
         };
         let provider = provider_label(&account.provider).to_string();
-        for (name, err) in live.errors {
+        for (name, err, kind) in live.errors {
+            // The user stopped the sync: the file is not a problem.
+            if sync.stopping.is_some() && err.contains("context canceled") {
+                continue;
+            }
+            failed.push(HistoryEntry {
+                account: id.clone(),
+                path: name.clone(),
+                kind,
+                error: Some(err.clone()),
+                time,
+            });
             if is_blocked_error(&err) {
                 // Reported once. Later syncs skip the file (filter rules).
                 if account.blocked_files.insert(name.clone()) {
@@ -3935,21 +5623,17 @@ impl Engine {
         if settings_changed {
             self.save();
         }
-        if !changes.is_empty() {
-            changes.sort_by(|a, b| a.path.cmp(&b.path));
-            self.emit.send(Event::FilesChanged {
-                account: id,
-                changes,
-            });
+        if !failed.is_empty() {
+            self.history.add(failed);
+            self.send_history();
         }
+        changes.sort_by(|a, b| a.path.cmp(&b.path));
+        self.files_changed(&id, changes);
     }
 
     /// Reports the files that the finished job changed, and keeps the new
     /// list for the next sync.
-    fn report_changes(&mut self) {
-        let Some(sync) = self.sync.as_mut() else {
-            return;
-        };
+    fn report_changes(&mut self, sync: &mut RunningSync) {
         let id = sync.account.clone();
         let Some(before) = sync.files_before.take() else {
             return;
@@ -4015,12 +5699,7 @@ impl Engine {
                 ),
             );
         }
-        if !changes.is_empty() {
-            self.emit.send(Event::FilesChanged {
-                account: id,
-                changes,
-            });
-        }
+        self.files_changed(&id, changes);
     }
 
     /// The account or its folder changed, so the old file list is not valid.
@@ -4038,6 +5717,10 @@ impl Engine {
             r.last_ok = ok;
             // A successful sync owned the session, so no lost job runs.
             r.job_lost &= !ok;
+            r.lists_unsure &= !ok;
+            if ok {
+                r.not_free.clear();
+            }
         }
         if !ok {
             self.check_sign_in(id, &message);
@@ -4083,6 +5766,8 @@ impl Engine {
             .accounts
             .iter()
             .map(|a| a.id.clone())
+            // A sync makes new folders: `finish` looks at its end.
+            .filter(|id| !self.syncs(id))
             .collect();
         for id in ids {
             self.check_local_folders(&id);
@@ -4134,7 +5819,39 @@ impl Engine {
                 ),
             );
         }
+        #[cfg(target_os = "macos")]
+        self.report(|s| s.update_finder());
         self.emit.send(Event::Settings(self.settings.clone()));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn start_finder(&mut self, group: &Path) -> Result<()> {
+        let emit = self.emit.clone();
+        let finder = crate::ondemand::OnDemand::start(group, self.rc.client(), move |report| {
+            emit.send(Event::Finder(report));
+        })
+        .with_context(|| t("cannot show your files in Finder"))?;
+        self.finder = Some(finder);
+        self.update_finder()?;
+        self.emit.send(Event::FinderReady);
+        Ok(())
+    }
+
+    /// Gives the accounts to the server of the Finder extension.
+    #[cfg(target_os = "macos")]
+    fn update_finder(&mut self) -> Result<()> {
+        match &self.finder {
+            Some(finder) => {
+                finder.set_idle_days(match self.settings.free_unused {
+                    true => self.settings.free_unused_days,
+                    false => 0,
+                });
+                finder
+                    .set_accounts(&self.settings.accounts)
+                    .with_context(|| t("cannot show your files in Finder"))
+            }
+            None => Ok(()),
+        }
     }
 
     fn report(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) {
@@ -4155,6 +5872,146 @@ impl Engine {
             account: account.map(String::from),
             text,
         });
+    }
+}
+
+/// The folders in a folder of an account, sorted.
+fn list_folders(rc: &Client, account: &Account, path: &str) -> Result<Vec<String>> {
+    Ok(list(rc, account, path, json!({ "dirsOnly": true }))?.folders)
+}
+
+/// The folders and the files in a folder of an account. Without the times:
+/// S3 needs one request for each file to read them.
+fn list_entries(rc: &Client, account: &Account, path: &str) -> Result<DirList> {
+    let opt = json!({ "noModTime": true, "noMimeType": true });
+    list(rc, account, path, opt)
+}
+
+fn list(rc: &Client, account: &Account, path: &str, opt: Value) -> Result<DirList> {
+    let v = rc.call(
+        "operations/list",
+        json!({ "fs": account.remote_fs(), "remote": path, "opt": opt }),
+    )?;
+    // The SSH keys of an SFTP server never sync (`sftp::private_folders`).
+    let private = match path {
+        "" => crate::providers::provider(&account.provider)
+            .map_or(&[][..], |p| crate::sftp::private_folders(p.backend)),
+        _ => &[],
+    };
+    Ok(dir_list(&v, private))
+}
+
+/// Reads an answer of `operations/list`, without the folders `private`.
+fn dir_list(answer: &Value, private: &[&str]) -> DirList {
+    let mut out = DirList::default();
+    for e in answer["list"].as_array().into_iter().flatten() {
+        let Some(name) = e["Name"].as_str() else {
+            continue;
+        };
+        if e["IsDir"].as_bool() == Some(true) {
+            if !private.contains(&name) {
+                out.folders.push(name.to_string());
+            }
+        } else {
+            out.files.push(RemoteFile {
+                name: name.to_string(),
+                // rclone gives -1 for an unknown size.
+                size: e["Size"].as_u64(),
+            });
+        }
+    }
+    out.folders.sort_by_key(|n| n.to_lowercase());
+    out.files.sort_by_key(|f| f.name.to_lowercase());
+    out
+}
+
+/// Removes the folder `path` of `dir`, but not the folders `stays` in it.
+fn remove_except(dir: &Path, path: &str, stays: &[String]) -> std::io::Result<()> {
+    let folder = dir.join(path);
+    let name = nfc(path);
+    let stays_here = |s: &String| nfc(s) == name;
+    let stays_inside = |s: &String| nfc(s).starts_with(&format!("{name}/"));
+    if stays.iter().any(stays_here) {
+        return Ok(());
+    }
+    if !stays.iter().any(stays_inside) {
+        return fs::remove_dir_all(&folder);
+    }
+    for entry in fs::read_dir(&folder)? {
+        let entry = entry?;
+        // Links are not followed.
+        if !entry.file_type()?.is_dir() {
+            fs::remove_file(entry.path())?;
+            continue;
+        }
+        match entry.file_name().to_str() {
+            Some(name) => remove_except(dir, &format!("{path}/{name}"), stays)?,
+            None => fs::remove_dir_all(entry.path())?,
+        }
+    }
+    // It fails when a folder of `stays` is in it.
+    let _ = fs::remove_dir(&folder);
+    Ok(())
+}
+
+/// Removes the empty folders around a folder that no longer syncs: for
+/// "Docs/2026/Work", "Docs/2026" and "Docs". Else DriveCraft asks if "Docs"
+/// is a new folder. The next sync is a resync, so nothing goes online.
+fn remove_empty_parents(dir: &Path, path: &str) {
+    let is_link = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    let parents: Vec<&Path> = Path::new(path)
+        .ancestors()
+        .skip(1)
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    if !is_safe_relative(path) || parents.iter().any(|p| is_link(&dir.join(p))) {
+        return;
+    }
+    for parent in parents {
+        let parent = dir.join(parent);
+        // Finder leaves this file in each folder that it shows.
+        let only_junk = fs::read_dir(&parent).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .all(|e| e.file_name().to_str() == Some(".DS_Store"))
+        });
+        if only_junk {
+            let _ = fs::remove_file(parent.join(".DS_Store"));
+        }
+        // It fails for a folder that is not empty.
+        if fs::remove_dir(&parent).is_err() {
+            return;
+        }
+    }
+}
+
+/// Gives an rclone its part of the speed limits (0: no limit).
+fn set_limits(rc: &Rclone, upload: u64, download: u64, parts: u64) -> Result<()> {
+    let part = |limit: u64| match limit {
+        0 => 0,
+        limit => (limit / parts).max(1),
+    };
+    rc.call(
+        "core/bwlimit",
+        json!({ "rate": limit_rate(part(upload), part(download)) }),
+    )
+    .with_context(|| t("Cannot change the speed limit"))?;
+    Ok(())
+}
+
+/// Stops the syncs that an earlier DriveCraft left running (a crash). Each
+/// one has an rclone with its own session file.
+fn stop_old_syncs() {
+    for entry in fs::read_dir(Settings::dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(Settings::SYNC_SESSION) && name.ends_with(".json") {
+            crate::rclone::stop_previous(&entry.path());
+        }
     }
 }
 
@@ -4206,9 +6063,93 @@ fn copy_old_accounts(binary: &Path, settings: &Settings, config: &Path) -> Vec<S
     names
 }
 
+/// The open analysis of the disk. Without one, DriveCraft reads no sizes.
+#[derive(Clone, Default)]
+struct Analysis {
+    report: Arc<Mutex<Option<Arc<crate::disk::Report>>>>,
+    /// The switch that stops the analysis that runs.
+    running: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+}
+
+impl Analysis {
+    /// False when no analysis runs.
+    fn stop(&self) -> bool {
+        let running = guard(&self.running).take();
+        if let Some(stop) = &running {
+            stop.store(true, Ordering::Relaxed);
+        }
+        running.is_some()
+    }
+}
+
+fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
+
+/// A folder that syncs, at any depth. A folder that is not on this computer
+/// yet has no files.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FolderSize {
+    pub path: String,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// The folders of `files`, and the selected folders of the account.
+fn folder_sizes(a: &Account, files: &Snapshot) -> Vec<FolderSize> {
+    let mut sizes: std::collections::BTreeMap<&str, (u64, u64)> = Default::default();
+    let parents = |path| std::iter::successors(Some(path), |p: &&str| Some(p.rsplit_once('/')?.0));
+    for path in &a.pinned {
+        for folder in parents(path.as_str()) {
+            sizes.entry(folder).or_default();
+        }
+    }
+    for (path, bytes) in files.sizes() {
+        for folder in parents(path).skip(1) {
+            let size = sizes.entry(folder).or_default();
+            size.0 += 1;
+            size.1 += bytes;
+        }
+    }
+    sizes
+        .into_iter()
+        .map(|(path, (files, bytes))| FolderSize {
+            path: path.to_string(),
+            files,
+            bytes,
+        })
+        .collect()
+}
+
+/// The last files that rclone compared, the newest first, from an answer of
+/// `core/transferred`. It has them while bisync reads the folders, too.
+fn compared(v: &Value) -> Vec<String> {
+    let mut files: Vec<(&str, &str)> = v["transferred"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["checked"].as_bool().unwrap_or(false))
+        .filter_map(|t| Some((t["completed_at"].as_str()?, t["name"].as_str()?)))
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(a.0));
+    let mut out: Vec<String> = Vec::new();
+    for (_, name) in files {
+        if !out.iter().any(|n| n == name) {
+            out.push(name.to_string());
+        }
+        if out.len() == COMPARED_FILES {
+            break;
+        }
+    }
+    out
+}
+
+/// The number of files in `Event::SyncProgress::reading`.
+const COMPARED_FILES: usize = 4;
 
 /// A file that is transferring now.
 #[derive(Debug, Clone, PartialEq)]
@@ -4264,16 +6205,75 @@ fn unreadable_folder(status: &Value) -> Option<String> {
 
 /// True when rclone's name of a remote (`srcFs` of a transfer, without a
 /// slash at the end) is `remote_fs` (`Account::remote_fs`, maybe with one).
+/// With options of its own, rclone adds their hash to the name, for example
+/// "onedrive{7tn_C}:/".
 fn same_fs(name: Option<&str>, remote_fs: &str) -> bool {
-    name.is_some_and(|n| n.trim_end_matches('/') == remote_fs.trim_end_matches('/'))
+    let Some(name) = name else {
+        return false;
+    };
+    let plain = name.split_once(':').and_then(|(remote, path)| {
+        let (remote, _) = remote.strip_suffix('}')?.split_once('{')?;
+        Some(format!("{remote}:{path}"))
+    });
+    let name = plain.as_deref().unwrap_or(name);
+    name.trim_end_matches('/') == remote_fs.trim_end_matches('/')
+}
+
+/// `Downloaded` for a transfer from `remote_fs`, else `Uploaded`.
+fn direction(transfer: &Value, remote_fs: &str) -> ChangeKind {
+    if same_fs(transfer["srcFs"].as_str(), remote_fs) {
+        ChangeKind::Downloaded
+    } else {
+        ChangeKind::Uploaded
+    }
+}
+
+/// The bytes that one transfer moved: (uploaded, downloaded). A read of a
+/// local file that only compares the content uploads nothing.
+fn transfer_bytes(transfer: &Value, remote_fs: &str) -> (u64, u64) {
+    let bytes = transfer["bytes"].as_u64().unwrap_or(0);
+    match direction(transfer, remote_fs) {
+        ChangeKind::Downloaded => (0, bytes),
+        _ if same_fs(transfer["dstFs"].as_str(), remote_fs) => (bytes, 0),
+        _ => (0, 0),
+    }
+}
+
+/// The bytes of the transfers that run now, from an rclone `core/stats`
+/// answer: (uploaded, downloaded).
+fn running_bytes(stats: &Value, remote_fs: &str) -> (u64, u64) {
+    stats["transferring"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| transfer_bytes(t, remote_fs))
+        .fold((0, 0), |sum, b| (sum.0 + b.0, sum.1 + b.1))
+}
+
+/// The value of rclone's `core/bwlimit` for the speed limits in bytes per
+/// second: "upload:download".
+fn limit_rate(upload: u64, download: u64) -> String {
+    let rate = |limit: u64| match limit {
+        0 => "off".to_string(),
+        n => format!("{n}B"),
+    };
+    format!("{}:{}", rate(upload), rate(download))
+}
+
+/// The time now, in seconds since 1970.
+fn now() -> i64 {
+    jiff::Timestamp::now().as_second()
 }
 
 /// The copies and the failed copies in an rclone `core/transferred` answer.
 #[derive(Debug, Default, PartialEq)]
 struct LiveTransfers {
     changes: Vec<FileChange>,
-    /// The path and the rclone error of each failed copy.
-    errors: Vec<(String, String)>,
+    /// The path, the rclone error, and the direction of each failed copy.
+    errors: Vec<(String, String, ChangeKind)>,
+    /// The bytes that these transfers moved over the network.
+    uploaded: u64,
+    downloaded: u64,
 }
 
 /// Reads the transfers that are not in `seen`, and adds them to it. A copy
@@ -4292,9 +6292,13 @@ fn live_transfers(v: &Value, remote_fs: &str, seen: &mut HashSet<String>) -> Liv
         if !seen.insert(key) {
             continue;
         }
+        let (up, down) = transfer_bytes(t, remote_fs);
+        out.uploaded += up;
+        out.downloaded += down;
+        let kind = direction(t, remote_fs);
         let error = t["error"].as_str().unwrap_or_default();
         if !error.is_empty() {
-            out.errors.push((name.to_string(), error.to_string()));
+            out.errors.push((name.to_string(), error.to_string(), kind));
             continue;
         }
         // A read that only compares the content has no destination: bisync
@@ -4304,11 +6308,6 @@ fn live_transfers(v: &Value, remote_fs: &str, seen: &mut HashSet<String>) -> Liv
         if t["dstFs"].as_str().is_none_or(str::is_empty) {
             continue;
         }
-        let kind = if same_fs(t["srcFs"].as_str(), remote_fs) {
-            ChangeKind::Downloaded
-        } else {
-            ChangeKind::Uploaded
-        };
         out.changes.push(FileChange {
             kind,
             path: name.to_string(),
@@ -4565,15 +6564,44 @@ fn log_config_error(log: &Path, level: &str, what: &str, error: &str) {
 
 /// The rclone options that come from the settings, as environment
 /// variables. One switch covers each provider that can block files.
-fn rclone_env(settings: &Settings) -> Vec<(&'static str, &'static str)> {
-    if settings.download_blocked_files {
-        vec![
-            ("RCLONE_ONEDRIVE_AV_OVERRIDE", "true"),
-            ("RCLONE_DRIVE_ACKNOWLEDGE_ABUSE", "true"),
-        ]
-    } else {
-        Vec::new()
+/// The rclone options of the settings: for the sync of an account of this
+/// provider, or (None) for the rclone that all accounts use.
+fn rclone_env(settings: &Settings, provider: Option<&str>) -> Vec<(&'static str, String)> {
+    // An option of the backend: rclone ignores it in the `_config` of a job.
+    let mut env = vec![(
+        "RCLONE_ONEDRIVE_CHUNK_SIZE",
+        settings.perf.onedrive_chunk_size.clone(),
+    )];
+    // With HTTP/2, all the streams of a download share one connection, and
+    // OneDrive sends only 1 to 2 MB/s on each connection. Without it, 8
+    // streams gave 9.5 MB/s instead of 1.6 (measured in December 2026).
+    // The option is for the whole rclone, so only with a OneDrive account.
+    let onedrive = match provider {
+        Some(provider) => provider == "onedrive",
+        None => settings.accounts.iter().any(|a| a.provider == "onedrive"),
+    };
+    if onedrive {
+        env.push(("RCLONE_DISABLE_HTTP2", "true".into()));
+        // Without a limit, a large sync worked for 2 minutes, and then
+        // OneDrive refused all requests for 5 to 6 minutes, again and again
+        // (11,000 files, December 2026). rclone sleeps in that time and
+        // shows nothing. Microsoft gives 3,000 requests in 5 minutes for
+        // each user of SharePoint: the burst and 9 requests a second stay
+        // below it. rclone ignores this option in the `_config` of a job.
+        let perf = &settings.perf;
+        let (rate, burst) = if perf.tpslimit > 0.0 {
+            (perf.tpslimit, perf.tpslimit_burst)
+        } else {
+            (9.0, 300)
+        };
+        env.push(("RCLONE_TPSLIMIT", rate.to_string()));
+        env.push(("RCLONE_TPSLIMIT_BURST", burst.to_string()));
     }
+    if settings.download_blocked_files {
+        env.push(("RCLONE_ONEDRIVE_AV_OVERRIDE", "true".into()));
+        env.push(("RCLONE_DRIVE_ACKNOWLEDGE_ABUSE", "true".into()));
+    }
+    env
 }
 
 /// The progress text of a sync: `done` of `files` files, `size` of `total` bytes.
@@ -4597,7 +6625,16 @@ fn progress(st: &Value, remote_fs: &str) -> (String, Option<f32>, Vec<Transfer>)
     let (done, total) = (n("bytes"), n("totalBytes"));
     let files = n("totalTransfers");
     let text = if files == 0 {
-        t("Checking for changes…").to_string()
+        match n("listed") {
+            0 => t("Checking for changes…").to_string(),
+            // The check of a large account needs minutes: show that it goes on.
+            listed => tnf(
+                listed as usize,
+                "Checking for changes… {count} item read",
+                "Checking for changes… {count} items read",
+                &[("count", &crate::i18n::integer(listed))],
+            ),
+        }
     } else {
         progress_text(n("transfers"), files, done, total)
     };
@@ -4608,11 +6645,7 @@ fn progress(st: &Value, remote_fs: &str) -> (String, Option<f32>, Vec<Transfer>)
         .flatten()
         .filter_map(|t| {
             Some(Transfer {
-                kind: if same_fs(t["srcFs"].as_str(), remote_fs) {
-                    ChangeKind::Downloaded
-                } else {
-                    ChangeKind::Uploaded
-                },
+                kind: direction(t, remote_fs),
                 path: t["name"].as_str()?.to_string(),
                 fraction: t["percentage"]
                     .as_f64()
@@ -4637,7 +6670,117 @@ mod tests {
             lock_released: false,
             job_lost: false,
             requested: false,
+            selected: None,
+            reselects: false,
+            not_free: BTreeSet::new(),
+            lists_unsure: false,
         }
+    }
+
+    #[test]
+    fn a_folder_list_has_the_folders_and_the_files() {
+        let answer = json!({ "list": [
+            { "Name": "b.docx", "IsDir": false, "Size": 9190 },
+            { "Name": "Work", "IsDir": true, "Size": -1 },
+            { "Name": ".ssh", "IsDir": true, "Size": -1 },
+            { "Name": "A.url", "IsDir": false, "Size": -1 },
+            { "Name": "docs", "IsDir": true, "Size": -1 },
+        ]});
+        let list = dir_list(&answer, &[".ssh"]);
+        assert_eq!(list.folders, vec!["docs", "Work"]);
+        let files: Vec<_> = list.files.iter().map(|f| (&*f.name, f.size)).collect();
+        assert_eq!(files, vec![("A.url", None), ("b.docx", Some(9190))]);
+    }
+
+    #[test]
+    fn only_onedrive_changes_the_connections() {
+        let mut settings = Settings::default();
+        let off = |s: &Settings| {
+            let env = rclone_env(s, None);
+            let has = |k: &str| env.iter().any(|(name, _)| *name == k);
+            assert_eq!(has("RCLONE_DISABLE_HTTP2"), has("RCLONE_TPSLIMIT"));
+            has("RCLONE_DISABLE_HTTP2")
+        };
+        for provider in ["dropbox", "onedrive"] {
+            assert!(!off(&settings));
+            settings.accounts.push(Account {
+                provider: provider.into(),
+                ..Account::default()
+            });
+        }
+        assert!(off(&settings));
+        // The sync of another provider does not wait for that limit.
+        assert_eq!(rclone_env(&settings, Some("dropbox")).len(), 1);
+        assert_eq!(rclone_env(&settings, Some("onedrive")).len(), 4);
+    }
+
+    #[test]
+    fn only_empty_folders_around_a_switched_off_folder_go() {
+        let dir = std::env::temp_dir().join(format!("dc-parents-{}", std::process::id()));
+        fs::create_dir_all(dir.join("Docs/2026/Work")).unwrap();
+        fs::create_dir_all(dir.join("Docs/2025")).unwrap();
+        fs::remove_dir(dir.join("Docs/2026/Work")).unwrap();
+        remove_empty_parents(&dir, "Docs/2026/Work");
+        assert!(!dir.join("Docs/2026").exists());
+        assert!(dir.join("Docs/2025").exists());
+        fs::remove_dir(dir.join("Docs/2025")).unwrap();
+        fs::write(dir.join("Docs/.DS_Store"), "").unwrap();
+        remove_empty_parents(&dir, "Docs/2025");
+        assert!(dir.exists() && !dir.join("Docs").exists());
+        remove_empty_parents(&dir, "Top");
+        assert!(dir.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_files_of_a_folder_that_did_not_sync_stay() {
+        let dir = std::env::temp_dir().join(format!("dc-stays-{}", std::process::id()));
+        for d in ["Docs/A/Only here", "Docs/B", "Docs/Work"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+            fs::write(dir.join(d).join("f.txt"), "1").unwrap();
+        }
+        fs::write(dir.join("Docs/g.txt"), "1").unwrap();
+        let stays = ["Docs/A/Only here".to_string(), "Docs/Gone".to_string()];
+        remove_except(&dir, "Docs", &stays).unwrap();
+        assert!(dir.join("Docs/A/Only here/f.txt").exists());
+        assert!(!dir.join("Docs/B").exists() && !dir.join("Docs/Work").exists());
+        assert!(!dir.join("Docs/g.txt").exists());
+        remove_except(&dir, "Docs", &[]).unwrap();
+        assert!(!dir.join("Docs").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_last_compared_files_are_live() {
+        let file = |name: &str, time: &str, checked: bool| json!({ "name": name, "completed_at": time, "checked": checked });
+        let v = json!({ "transferred": [
+            file("A/1.txt", "2026-12-12T20:00:01Z", true),
+            file("B/2.txt", "2026-12-12T20:00:03Z", true),
+            file("B/2.txt", "2026-12-12T20:00:02Z", true),
+            file("C/3.txt", "2026-12-12T20:00:04Z", false),
+        ]});
+        assert_eq!(compared(&v), vec!["B/2.txt", "A/1.txt"]);
+    }
+
+    #[test]
+    fn an_account_without_local_sync_is_never_due() {
+        let mut a = Account {
+            id: "a".into(),
+            ..Account::default()
+        };
+        let mut runtime = Runtime::new("a");
+        runtime.requested = true;
+        let runtimes = HashMap::from([("a".to_string(), runtime)]);
+        let is_due = |a: &Account| {
+            let accounts = std::slice::from_ref(a);
+            !due(accounts, &runtimes, Duration::ZERO, |_| false).is_empty()
+        };
+        assert!(is_due(&a));
+        a.local_sync = false;
+        a.set_keep("Docs", true);
+        assert!(!is_due(&a));
+        // The settings of an older version have no such value.
+        assert!(toml::from_str::<Account>("id = \"a\"").unwrap().local_sync);
     }
 
     /// Issue #31: "Sync now" on one account syncs that account first, and
@@ -4655,7 +6798,9 @@ mod tests {
             .map(|id| (id.to_string(), synced(Duration::from_secs(60))))
             .collect();
         let next = |runtimes: &HashMap<String, Runtime>, again: &str| {
-            next_due(&accounts, runtimes, interval, |id| id == again).map(|a| a.id.clone())
+            due(&accounts, runtimes, interval, |id| id == again)
+                .first()
+                .map(|a| a.id.clone())
         };
         assert_eq!(next(&runtimes, ""), None);
 
@@ -4966,6 +7111,37 @@ mod tests {
             live_transfers(&v, "onedrive:", &mut seen),
             LiveTransfers::default()
         );
+    }
+
+    #[test]
+    fn the_bytes_of_the_transfers_have_a_direction() {
+        // From rclone v1.76.0. It gives the remote of an upload as `dstFs`.
+        let stats = json!({ "transferring": [
+            { "name": "a", "bytes": 100, "srcFs": "onedrive:", "dstFs": "/Users/me/OneDrive" },
+            { "name": "b", "bytes": 20, "srcFs": "onedrive:", "dstFs": "/Users/me/OneDrive" },
+            { "name": "c", "bytes": 7, "srcFs": "/Users/me/OneDrive", "dstFs": "onedrive:" },
+            // A comparison reads both versions. Only one uses the network.
+            { "name": "d", "bytes": 3, "srcFs": "onedrive:" },
+            { "name": "d", "bytes": 3, "srcFs": "/Users/me/OneDrive" },
+        ]});
+        assert_eq!(running_bytes(&stats, "onedrive:"), (7, 123));
+        assert_eq!(running_bytes(&json!({}), "onedrive:"), (0, 0));
+        // rclone adds the hash of the options to the name.
+        assert!(same_fs(Some("onedrive{7tn_C}:/"), "onedrive:"));
+        assert!(same_fs(Some("s3{aB-_1}:bucket/a"), "s3:bucket/a/"));
+        assert!(!same_fs(Some("onedrive-2{7tn_C}:/"), "onedrive:"));
+        assert!(!same_fs(Some("/Users/me/{a}:/"), "onedrive:"));
+        assert!(!same_fs(None, "onedrive:"));
+        let done = json!({ "transferred": stats["transferring"] });
+        let live = live_transfers(&done, "onedrive:", &mut HashSet::new());
+        assert_eq!((live.uploaded, live.downloaded), (7, 123));
+    }
+
+    #[test]
+    fn a_limit_of_zero_is_off() {
+        assert_eq!(limit_rate(0, 0), "off:off");
+        assert_eq!(limit_rate(512_000, 0), "512000B:off");
+        assert_eq!(limit_rate(0, 1), "off:1B");
     }
 
     #[test]

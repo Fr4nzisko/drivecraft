@@ -99,6 +99,12 @@ pub fn language() -> Lang {
     selected.unwrap_or_else(|| I18N.system_lang())
 }
 
+/// The code of the current language, for example "es".
+#[cfg(target_os = "macos")]
+pub(crate) fn code() -> &'static str {
+    I18N.code(language())
+}
+
 /// The language of the system, for the Settings page.
 pub fn system_language() -> Lang {
     I18N.system_lang()
@@ -165,6 +171,17 @@ pub fn integer(n: u64) -> String {
 /// separator of the system region.
 pub fn bytes(n: u64) -> String {
     I18N.file_size(language(), n, FileSize::BINARY.byte_symbol())
+}
+
+/// A size on the disk of this computer. On macOS in steps of 1000, as Finder
+/// and System Settings show it.
+pub fn disk_bytes(n: u64) -> String {
+    let style = if cfg!(target_os = "macos") {
+        FileSize::DECIMAL
+    } else {
+        FileSize::BINARY
+    };
+    I18N.file_size(language(), n, style.byte_symbol())
 }
 
 #[cfg(test)]

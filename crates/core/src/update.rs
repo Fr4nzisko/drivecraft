@@ -16,7 +16,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-const LATEST: &str = "https://api.github.com/repos/fballiano/drivecraft/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/Fr4nzisko/drivecraft/releases/latest";
 
 /// The version of this build, for example "0.9.0".
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -93,7 +93,7 @@ fn newer(body: &Value, current: &str) -> Option<Update> {
         version: version.to_string(),
         url: body["html_url"]
             .as_str()
-            .unwrap_or("https://github.com/fballiano/drivecraft/releases/latest")
+            .unwrap_or("https://github.com/Fr4nzisko/drivecraft/releases/latest")
             .to_string(),
     })
 }

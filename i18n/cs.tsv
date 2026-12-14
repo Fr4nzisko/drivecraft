@@ -25,6 +25,7 @@
 	Activity	Aktivita
 	Add account	Přidat účet
 	Add the scope https://www.googleapis.com/auth/drive, and save.	Přidejte rozsah https://www.googleapis.com/auth/drive a uložte.
+	All files in Finder (preview)	Všechny soubory ve Finderu (ukázka)
 	An open source client for OneDrive, Dropbox, Box, and more.\nSign in to your first account to start.	Open source klient pro OneDrive, Dropbox, Box a další.\nZačněte přihlášením k prvnímu účtu.
 	Answer	Odpověď
 	Answer the question	Odpovězte na otázku
@@ -75,7 +76,6 @@
 	The client ID or the client secret is not valid.	ID klienta nebo tajný klíč klienta není platný.
 	The server does not accept the key of this computer. The sync of this account waits until you sign in again.	Server nepřijímá klíč tohoto počítače. Synchronizace tohoto účtu čeká, dokud se znovu nepřihlásíte.
 	The server of "{name}" does not accept the key of this computer. Sign in again to continue the sync.	Server účtu „{name}“ nepřijímá klíč tohoto počítače. Chcete-li pokračovat v synchronizaci, znovu se přihlaste.
-	The sync starts after the sync that runs now.	Synchronizace začne po synchronizaci, která právě probíhá.
 	This API key is of the pixeldrain user "{user}", not of "{old}". Sign in again with a key of "{old}". To sync the files of "{user}", add a new account.	Tento klíč API patří uživateli pixeldrain „{user}“, ne „{old}“. Přihlaste se znovu s klíčem uživatele „{old}“. Chcete-li synchronizovat soubory uživatele „{user}“, přidejte nový účet.
 	This value is not valid.	Tato hodnota není platná.
 	To use a different Google app, type its client ID and client secret. To keep your Google app, leave both fields empty.	Chcete-li použít jinou aplikaci Google, zadejte její ID klienta a tajný klíč klienta. Chcete-li ponechat svou aplikaci Google, nechte obě pole prázdná.
@@ -212,7 +212,6 @@
 	no connection to the Nextcloud server	žádné připojení k serveru Nextcloud
 	no connection to the server. Check the server address	žádné spojení se serverem. Zkontrolujte adresu serveru
 	no connection to {server}	žádné připojení k serveru {server}
-	no sync runs	neběží žádná synchronizace
 	Not now	Teď ne
 	Nothing yet.	Zatím nic.
 	Once a day, DriveCraft asks GitHub for a new version. It sends no data about you. Homebrew, Scoop, Flatpak, and the AUR update DriveCraft themselves.	Jednou denně se DriveCraft zeptá GitHubu na novou verzi. Neposílá o vás žádná data. Homebrew, Scoop, Flatpak a AUR aktualizují DriveCraft samy.
@@ -248,6 +247,7 @@
 	Select your cloud	Vyberte svůj cloud
 	Server address	Adresa serveru
 	Settings	Nastavení
+	Show all files in Finder	Zobrazit všechny soubory ve Finderu
 	Sign in	Přihlásit se
 	Sign in again	Znovu se přihlásit
 	Sign in again. The sync waits.	Znovu se přihlaste. Synchronizace čeká.
@@ -311,6 +311,7 @@
 	This account has no folders.	Tento účet nemá žádné složky.
 	This account syncs now. Wait until the sync is complete.	Tento účet se právě synchronizuje. Počkejte, až synchronizace skončí.
 	This computer has priority	Tento počítač má přednost
+	To see your files, open Finder, select DriveCraft in the sidebar, and click Enable.	Chcete-li vidět své soubory, otevřete Finder, vyberte DriveCraft na bočním panelu a klikněte na Povolit.
 	this Infomaniak account has no kDrive	tento účet Infomaniak nemá žádný kDrive
 	Turn off the folders that you want only online. Nothing downloads until you start the first sync.	Vypněte složky, které chcete mít jen online. Nic se nestáhne, dokud nespustíte první synchronizaci.
 	Two-factor code (only if your account uses it)	Kód dvoufázového ověření (jen pokud ho váš účet používá)
@@ -345,6 +346,8 @@
 	Your accounts on this computer.	Vaše účty v tomto počítači.
 	Your OneDrive	Váš OneDrive
 	Your {provider} account has more than one drive. Choose the drive that syncs with this computer. To sync one more drive, add the account again.	Váš účet {provider} má více než jeden disk. Vyberte disk, který se synchronizuje s tímto počítačem. Chcete-li synchronizovat další disk, přidejte účet znovu.
+	cannot show your files in Finder	nelze zobrazit vaše soubory ve Finderu
+	macOS could not change the location in Finder: {error}	macOS nemohl změnit umístění ve Finderu: {error}
 	this access key has no permission to read the bucket	tento přístupový klíč nemá oprávnění číst bucket
 	{action} · in {folder}	{action} · v {folder}
 	{action} · in the root	{action} · v kořenové složce
@@ -385,3 +388,46 @@ unit	{n} GB	{n} GB
 unit	{n} KB	{n} kB
 unit	{n} MB	{n} MB
 unit	{n} TB	{n} TB
+	Performance	Výkon
+	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.
+	Transfers	Přenosy
+	Files moved in parallel.	Soubory se přesouvají paralelně.
+	Checkers	Kontroléry
+	Files compared in parallel while listing.	Soubory se porovnávají paralelně při výpisu.
+	Retries	Nové pokusy
+	Times a whole transfer is retried before giving up.	Kolikrát se celý přenos opakuje, než se vzdá.
+	Low-level retries	Nízkoúrovňové pokusy
+	Retries of a single read, write, or HTTP call.	Pokusy o jedno volání čtení, zápisu nebo HTTP.
+	Multithread streams	Vícevláknové proudy
+	Parallel connections to download one large file (OneDrive only).	Parallel connections to download one large file (OneDrive only).
+	A change applies at once, also to the sync that runs. It applies to all accounts.	Změna platí hned, i pro probíhající synchronizaci. Platí pro všechny účty.
+	Cannot change the speed limit	Nelze změnit omezení rychlosti
+	Download failed	Stahování selhalo
+	DriveCraft did not sign out of "{name}", because the last sync stopped. The account and its folder stay.	DriveCraft se z účtu „{name}“ neodhlásil, protože se poslední synchronizace zastavila. Účet i jeho složka zůstávají.
+	DriveCraft did not sync a file yet.	DriveCraft zatím nesynchronizoval žádný soubor.
+	DriveCraft does not sync until you resume it, or until its next start.	DriveCraft nebude synchronizovat, dokud synchronizaci neobnovíte nebo dokud se znovu nespustí.
+	KB/s	kB/s
+	Limit the download speed	Omezit rychlost stahování
+	Limit the upload speed	Omezit rychlost nahrávání
+	Limits	Omezení
+	More	Více
+	Not synced	Nesynchronizováno
+	Pause	Pozastavit
+	Resume	Obnovit
+	Running	Probíhá
+	Sign in to start	Začněte přihlášením
+	Sign in to your cloud storage to sync its files with this computer.	Přihlaste se ke svému cloudovému úložišti a synchronizujte jeho soubory s tímto počítačem.
+	Stop	Zastavit
+	Stopping the sync…	Zastavování synchronizace…
+	The last sync, and all syncs since DriveCraft started.	Poslední synchronizace a všechny synchronizace od spuštění DriveCraftu.
+	The sync is paused	Synchronizace je pozastavena
+	The sync is paused. It continues when you resume it.	Synchronizace je pozastavena. Pokračuje, až ji obnovíte.
+	The sync of {name}	Synchronizace účtu {name}
+	Upload	Nahrávání
+	Upload failed	Nahrávání selhalo
+	Waiting	Čeká
+	You stopped the sync. The next sync continues it.	Zastavili jste synchronizaci. Příští synchronizace v ní pokračuje.
+	{action}: {error}	{action}: {error}
+	{size} · {total} in total	{size} · celkem {total}
+	{size}/s	{size}/s
+@plural	{n} file waits|{n} files wait	{n} soubor čeká|{n} soubory čekají|{n} souborů čeká

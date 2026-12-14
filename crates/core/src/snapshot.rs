@@ -27,7 +27,7 @@ pub struct Snapshot {
     pub files: HashMap<String, Stamp>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChangeKind {
     /// From the cloud to this computer: new or changed.
     Downloaded,
@@ -85,6 +85,21 @@ impl Snapshot {
     pub fn save(&self, path: &Path) -> Result<()> {
         craft_atomic::atomic_write(path, &serde_json::to_vec(self)?)?;
         Ok(())
+    }
+
+    /// Takes the stamps of some files from `now`, a newer list. `synced` is
+    /// true for a file that a sync copied before it stopped.
+    pub fn take_stamps(&mut self, now: &Snapshot, synced: impl Fn(&str) -> bool) {
+        for (path, stamp) in now.files.iter().filter(|(path, _)| synced(path)) {
+            self.files.insert(path.clone(), *stamp);
+        }
+    }
+
+    /// The path and the size in bytes of each file.
+    pub fn sizes(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.files
+            .iter()
+            .map(|(path, stamp)| (path.as_str(), stamp.0))
     }
 
     /// True when this list belongs to the same account and folder.
@@ -324,6 +339,17 @@ mod tests {
                 path: "New/c.txt".into()
             }]
         );
+    }
+
+    #[test]
+    fn a_stopped_sync_updates_only_the_files_that_it_copied() {
+        let mut last = snap(&[("a.txt", 1), ("b.txt", 2)]);
+        let now = snap(&[("a.txt", 10), ("b.txt", 20), ("c.txt", 3), ("d.txt", 4)]);
+        last.take_stamps(&now, |p| p == "a.txt" || p == "c.txt");
+        // The next sync reports only the files that did not sync yet.
+        let left = diff(&last, &now, ChangeKind::Uploaded, ChangeKind::DeletedOnline);
+        let left: Vec<_> = left.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(left, vec!["b.txt", "d.txt"]);
     }
 
     #[test]

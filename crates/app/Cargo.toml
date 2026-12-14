@@ -17,6 +17,8 @@ resvg = "0.50"
 # one, and the app aborts.
 # It takes rfd 0.17.2 (not 0.18), so DriveCraft has no rfd dependency of its own.
 craft-dialogs.workspace = true
+# The small pictures of the Photos page.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tray-icon = "0.28"
@@ -36,10 +38,58 @@ libc = "0.2"
 # async-io is the runtime of zbus, so no second runtime.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 
-# Shows the Dock icon only while the window is open (main.rs, set_dock_icon).
+# Shows the Dock icon only while the window is open (main.rs, set_dock_icon),
+# and puts the panel under the menu bar icon (panel_window.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-core-foundation",
+    "NSApplication",
+    "NSAppearance",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSControl",
+    "NSEvent",
+    "NSPanel",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "bitflags",
+    "NSArray",
+    "NSBundle",
+    "NSData",
+    "NSDictionary",
+    "NSDistributedNotificationCenter",
+    "NSError",
+    "NSFileManager",
+    "NSGeometry",
+    "NSNotification",
+    "NSObject",
+    "NSOperation",
+    "NSString",
+    "NSURL",
+    "NSPathUtilities",
+    "NSValue",
+    "objc2-core-foundation",
+] }
+# The locations of the accounts in Finder (finder.rs).
+objc2-file-provider = "0.3"
 
 [build-dependencies]
 sha2 = "0.11"

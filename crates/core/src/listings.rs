@@ -11,6 +11,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::SystemTime;
 
 /// The base name of the bisync files of one account, as rclone makes it
 /// (`bilib.SessionName`): the canonical local path, "..", and the canonical
@@ -78,6 +79,57 @@ pub fn locked(dir: &Path, session: &str) -> bool {
     !matches!(dir.join(format!("{session}.lck")).try_exists(), Ok(false))
 }
 
+/// Puts the lists of a stopped bisync aside, as bisync does after a critical
+/// error, so that `recover` uses the backups of `back_up`. rclone does not
+/// always do it: after a stop at the start of the copies, it can skip them
+/// ("There was nothing to transfer") and report a success. Its new lists are
+/// wrong then: the next sync brings deleted files back, and deletes a new file
+/// that it did not copy (tested with v1.76.0).
+pub fn discard(dir: &Path, session: &str) {
+    for side in ["path1", "path2"] {
+        let file = |ext: &str| dir.join(format!("{session}.{side}.{ext}"));
+        let _ = fs::rename(file("lst"), file("lst-err"));
+    }
+}
+
+/// Prepares the file lists of `session` for the end of its bisync by
+/// `job/stop`. bisync handles a stop as a critical error: it puts its lists
+/// aside, and without backups the next sync is a resync, which forgets the
+/// deletes that did not sync yet. With backups (`*.lst-old`), `recover`
+/// continues from them (tested with v1.76.0). bisync makes backups too, but
+/// they are from before the last sync. The lists do not change during a
+/// bisync, so here they are the state of the last good sync.
+///
+/// `started` is the start of the bisync: a list that is newer is from its end.
+/// Then bisync writes its lists now, and this changes nothing. Returns true
+/// when both backups are there.
+pub fn back_up(dir: &Path, session: &str, started: SystemTime) -> bool {
+    let file = |side: &str, ext: &str| dir.join(format!("{session}.{side}.{ext}"));
+    let sides = ["path1", "path2"];
+    let stable = || {
+        sides.iter().all(|side| {
+            fs::metadata(file(side, "lst"))
+                .and_then(|m| m.modified())
+                .is_ok_and(|time| time < started)
+        })
+    };
+    let copied = stable()
+        && sides
+            .iter()
+            .all(|side| fs::copy(file(side, "lst"), file(side, "lst-stop")).is_ok())
+        && stable();
+    let done = copied
+        && sides
+            .iter()
+            .all(|side| fs::rename(file(side, "lst-stop"), file(side, "lst-old")).is_ok());
+    if !done {
+        for side in sides {
+            let _ = fs::remove_file(file(side, "lst-stop"));
+        }
+    }
+    done
+}
+
 /// True if `file` is a file of the session `session`.
 fn belongs_to(file: &str, session: &str) -> bool {
     file.strip_prefix(session)
@@ -142,6 +194,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn discarded_lists_leave_the_backups() {
+        let dir = std::env::temp_dir().join(format!("dc-discard-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for side in ["path1", "path2"] {
+            fs::write(dir.join(format!("s.{side}.lst")), "wrong").unwrap();
+            fs::write(dir.join(format!("s.{side}.lst-old")), "good").unwrap();
+        }
+        discard(&dir, "s");
+        for side in ["path1", "path2"] {
+            assert!(!dir.join(format!("s.{side}.lst")).exists());
+            let old = fs::read(dir.join(format!("s.{side}.lst-old"))).unwrap();
+            assert_eq!(old, b"good");
+        }
+        // The next bisync recovers: it needs no resync.
+        assert!(!aborted(&dir, "s"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn aborted_lists_are_found() {
         let dir = std::env::temp_dir().join(format!("dc-aborted-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -171,6 +243,40 @@ mod tests {
         fs::write(dir.join("s.lck"), "").unwrap();
         assert!(locked(&dir, "s"));
         assert!(!locked(&dir, "other"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stop_keeps_the_lists_of_the_last_sync() {
+        let dir = std::env::temp_dir().join(format!("dc-backup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str| dir.join(format!("s.{name}"));
+        let later = SystemTime::now() + std::time::Duration::from_secs(60);
+        // No lists: the first sync of an account.
+        assert!(!back_up(&dir, "s", later));
+        for side in ["path1", "path2"] {
+            fs::write(file(&format!("{side}.lst")), format!("{side} new")).unwrap();
+            fs::write(file(&format!("{side}.lst-old")), "old").unwrap();
+        }
+        // The lists are newer than the start: bisync writes them now.
+        let earlier = SystemTime::now() - std::time::Duration::from_secs(60);
+        assert!(!back_up(&dir, "s", earlier));
+        assert_eq!(fs::read_to_string(file("path1.lst-old")).unwrap(), "old");
+
+        assert!(back_up(&dir, "s", later));
+        for side in ["path1", "path2"] {
+            let old = fs::read_to_string(file(&format!("{side}.lst-old"))).unwrap();
+            assert_eq!(old, format!("{side} new"));
+            // bisync puts its lists aside: no resync with the backups.
+            fs::rename(
+                file(&format!("{side}.lst")),
+                file(&format!("{side}.lst-err")),
+            )
+            .unwrap();
+        }
+        assert!(!aborted(&dir, "s"));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -200,7 +200,7 @@ jobs:
         run: |
           for NAME in $NAMES; do
           APP="target/package.noindex/$NAME/DriveCraft.app"
-          for binary in "$APP/Contents/MacOS/"*; do
+          for binary in "$APP/Contents/MacOS/"* "$APP/Contents/PlugIns/"*.appex; do
             echo "== $binary"
             details="$(codesign -dvv "$binary" 2>&1)"
             echo "$details" | grep -E "Authority=Developer ID Application|TeamIdentifier|flags|Timestamp"
@@ -384,8 +384,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    # The steps for Scoop, the AUR, and winget run only when their secret is set.
+    # The steps for Homebrew, Scoop, the AUR, and winget run only when their
+    # secret is set. A fork without the secrets publishes only the release.
     env:
+      TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
       SCOOP_DEPLOY_KEY: ${{ secrets.SCOOP_DEPLOY_KEY }}
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
       WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
@@ -410,6 +412,7 @@ jobs:
       # The cask lives in fballiano/homebrew-tap. The secret TAP_DEPLOY_KEY is
       # a deploy key with write access to that repository only.
       - name: Check out the Homebrew tap
+        if: env.TAP_DEPLOY_KEY != ''
         uses: actions/checkout@v7
         with:
           repository: fballiano/homebrew-tap
@@ -418,6 +421,7 @@ jobs:
 
       # The workflow writes the whole cask, so the first release creates it.
       - name: Point the cask at the release
+        if: env.TAP_DEPLOY_KEY != ''
         working-directory: homebrew-tap
         env:
           TAG: ${{ github.ref_name }}

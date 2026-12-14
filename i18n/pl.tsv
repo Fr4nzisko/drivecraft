@@ -25,6 +25,7 @@
 	Activity	Aktywność
 	Add account	Dodaj konto
 	Add the scope https://www.googleapis.com/auth/drive, and save.	Dodaj zakres https://www.googleapis.com/auth/drive i zapisz.
+	All files in Finder (preview)	Wszystkie pliki w Finderze (wersja próbna)
 	An open source client for OneDrive, Dropbox, Box, and more.\nSign in to your first account to start.	Klient open source dla OneDrive, Dropbox, Box i innych usług.\nZaloguj się do pierwszego konta, aby zacząć.
 	Answer	Odpowiedź
 	Answer the question	Odpowiedz na pytanie
@@ -75,7 +76,6 @@
 	The client ID or the client secret is not valid.	Identyfikator klienta lub tajny klucz klienta jest nieprawidłowy.
 	The server does not accept the key of this computer. The sync of this account waits until you sign in again.	Serwer nie akceptuje klucza tego komputera. Synchronizacja tego konta czeka, aż zalogujesz się ponownie.
 	The server of "{name}" does not accept the key of this computer. Sign in again to continue the sync.	Serwer konta „{name}” nie akceptuje klucza tego komputera. Zaloguj się ponownie, aby kontynuować synchronizację.
-	The sync starts after the sync that runs now.	Synchronizacja rozpocznie się po trwającej synchronizacji.
 	This API key is of the pixeldrain user "{user}", not of "{old}". Sign in again with a key of "{old}". To sync the files of "{user}", add a new account.	Ten klucz API należy do użytkownika pixeldrain „{user}”, a nie „{old}”. Zaloguj się ponownie kluczem użytkownika „{old}”. Aby synchronizować pliki użytkownika „{user}”, dodaj nowe konto.
 	This value is not valid.	Ta wartość jest nieprawidłowa.
 	To use a different Google app, type its client ID and client secret. To keep your Google app, leave both fields empty.	Aby użyć innej aplikacji Google, wpisz jej identyfikator klienta i tajny klucz klienta. Aby zachować swoją aplikację Google, zostaw oba pola puste.
@@ -212,7 +212,6 @@
 	no connection to the Nextcloud server	brak połączenia z serwerem Nextcloud
 	no connection to the server. Check the server address	brak połączenia z serwerem. Sprawdź adres serwera
 	no connection to {server}	brak połączenia z {server}
-	no sync runs	żadna synchronizacja nie trwa
 	Not now	Nie teraz
 	Nothing yet.	Na razie nic.
 	Once a day, DriveCraft asks GitHub for a new version. It sends no data about you. Homebrew, Scoop, Flatpak, and the AUR update DriveCraft themselves.	Raz dziennie DriveCraft pyta GitHub o nową wersję. Nie wysyła żadnych danych o Tobie. Homebrew, Scoop, Flatpak i AUR aktualizują DriveCraft samodzielnie.
@@ -248,6 +247,7 @@
 	Select your cloud	Wybierz swoją chmurę
 	Server address	Adres serwera
 	Settings	Ustawienia
+	Show all files in Finder	Pokaż wszystkie pliki w Finderze
 	Sign in	Zaloguj się
 	Sign in again	Zaloguj się ponownie
 	Sign in again. The sync waits.	Zaloguj się ponownie. Synchronizacja czeka.
@@ -311,6 +311,7 @@
 	This account has no folders.	To konto nie ma folderów.
 	This account syncs now. Wait until the sync is complete.	To konto jest teraz synchronizowane. Zaczekaj, aż synchronizacja się zakończy.
 	This computer has priority	Ten komputer jest nadrzędny
+	To see your files, open Finder, select DriveCraft in the sidebar, and click Enable.	Aby zobaczyć swoje pliki, otwórz Finder, wybierz DriveCraft na pasku bocznym i kliknij Włącz.
 	this Infomaniak account has no kDrive	to konto Infomaniak nie ma kDrive
 	Turn off the folders that you want only online. Nothing downloads until you start the first sync.	Wyłącz foldery, które mają być tylko w chmurze. Nic się nie pobierze, dopóki nie rozpoczniesz pierwszej synchronizacji.
 	Two-factor code (only if your account uses it)	Kod weryfikacji dwuetapowej (tylko jeśli Twoje konto go używa)
@@ -345,6 +346,8 @@
 	Your accounts on this computer.	Twoje konta na tym komputerze.
 	Your OneDrive	Twój OneDrive
 	Your {provider} account has more than one drive. Choose the drive that syncs with this computer. To sync one more drive, add the account again.	Twoje konto {provider} ma więcej niż jeden dysk. Wybierz dysk, który będzie synchronizowany z tym komputerem. Aby synchronizować kolejny dysk, dodaj konto ponownie.
+	cannot show your files in Finder	nie można pokazać Twoich plików w Finderze
+	macOS could not change the location in Finder: {error}	macOS nie może zmienić lokalizacji w Finderze: {error}
 	this access key has no permission to read the bucket	ten klucz dostępu nie ma uprawnień do odczytu bucketu
 	{action} · in {folder}	{action} · w {folder}
 	{action} · in the root	{action} · w katalogu głównym
@@ -385,3 +388,46 @@ unit	{n} GB	{n} GB
 unit	{n} KB	{n} KB
 unit	{n} MB	{n} MB
 unit	{n} TB	{n} TB
+	Performance	Wydajność
+	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.
+	Transfers	Transfery
+	Files moved in parallel.	Pliki przenoszone równolegle.
+	Checkers	Sprawdzacze
+	Files compared in parallel while listing.	Pliki porównywane równolegle podczas listowania.
+	Retries	Ponowne próby
+	Times a whole transfer is retried before giving up.	Ile razy cały transfer jest ponawiany przed poddaniem się.
+	Low-level retries	Ponowne próby niskiego poziomu
+	Retries of a single read, write, or HTTP call.	Ponowne próby pojedynczego wywołania odczytu, zapisu lub HTTP.
+	Multithread streams	Strumienie wielowątkowe
+	Parallel connections to download one large file (OneDrive only).	Parallel connections to download one large file (OneDrive only).
+	A change applies at once, also to the sync that runs. It applies to all accounts.	Zmiana działa od razu, także dla trwającej synchronizacji. Dotyczy wszystkich kont.
+	Cannot change the speed limit	Nie można zmienić limitu prędkości
+	Download failed	Pobieranie nie powiodło się
+	DriveCraft did not sign out of "{name}", because the last sync stopped. The account and its folder stay.	DriveCraft nie wylogował konta „{name}”, ponieważ ostatnia synchronizacja została zatrzymana. Konto i jego folder pozostają.
+	DriveCraft did not sync a file yet.	DriveCraft nie zsynchronizował jeszcze żadnego pliku.
+	DriveCraft does not sync until you resume it, or until its next start.	DriveCraft nie synchronizuje, dopóki nie wznowisz synchronizacji lub dopóki nie uruchomi się ponownie.
+	KB/s	KB/s
+	Limit the download speed	Ogranicz prędkość pobierania
+	Limit the upload speed	Ogranicz prędkość wysyłania
+	Limits	Limity
+	More	Więcej
+	Not synced	Nie zsynchronizowano
+	Pause	Wstrzymaj
+	Resume	Wznów
+	Running	W toku
+	Sign in to start	Zaloguj się, aby zacząć
+	Sign in to your cloud storage to sync its files with this computer.	Zaloguj się do swojego magazynu w chmurze, aby synchronizować jego pliki z tym komputerem.
+	Stop	Zatrzymaj
+	Stopping the sync…	Zatrzymywanie synchronizacji…
+	The last sync, and all syncs since DriveCraft started.	Ostatnia synchronizacja i wszystkie synchronizacje od uruchomienia DriveCraft.
+	The sync is paused	Synchronizacja jest wstrzymana
+	The sync is paused. It continues when you resume it.	Synchronizacja jest wstrzymana. Będzie kontynuowana, gdy ją wznowisz.
+	The sync of {name}	Synchronizacja konta {name}
+	Upload	Wysyłanie
+	Upload failed	Wysyłanie nie powiodło się
+	Waiting	Oczekuje
+	You stopped the sync. The next sync continues it.	Synchronizacja została zatrzymana przez Ciebie. Następna synchronizacja ją dokończy.
+	{action}: {error}	{action}: {error}
+	{size} · {total} in total	{size} · łącznie {total}
+	{size}/s	{size}/s
+@plural	{n} file waits|{n} files wait	{n} plik czeka|{n} pliki czekają|{n} plików czeka

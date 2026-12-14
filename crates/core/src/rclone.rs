@@ -175,14 +175,15 @@ fn no_proxy(bypass: &str) -> String {
 }
 
 /// A client for the rclone remote control API.
-struct Client {
+#[derive(Clone)]
+pub(crate) struct Client {
     url: String,
     auth: String,
     agent: ureq::Agent,
 }
 
 impl Client {
-    fn new(port: u16, pass: &str, timeout: Duration) -> Client {
+    pub(crate) fn new(port: u16, pass: &str, timeout: Duration) -> Client {
         let token = base64::engine::general_purpose::STANDARD.encode(format!("{USER}:{pass}"));
         Client {
             url: format!("http://127.0.0.1:{port}"),
@@ -195,7 +196,7 @@ impl Client {
         }
     }
 
-    fn call(&self, method: &str, params: Value) -> Result<Value> {
+    pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value> {
         let mut resp = self
             .agent
             .post(&format!("{}/{method}", self.url))
@@ -249,7 +250,7 @@ impl Rclone {
         cache_dir: &Path,
         log_file: &Path,
         session_file: &Path,
-        env: &[(&str, &str)],
+        env: &[(&str, String)],
     ) -> Result<Self> {
         stop_previous(session_file);
 
@@ -267,7 +268,7 @@ impl Rclone {
             .arg("--log-level=INFO")
             .env("RCLONE_RC_USER", USER)
             .env("RCLONE_RC_PASS", &pass)
-            .envs(env.iter().copied())
+            .envs(env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -314,6 +315,12 @@ impl Rclone {
     /// Sends one request to the rclone API and returns the JSON response.
     pub fn call(&self, method: &str, params: Value) -> Result<Value> {
         self.client.call(method, params)
+    }
+
+    /// A client for other threads (`ondemand`). It stops working when this
+    /// rclone stops.
+    pub(crate) fn client(&self) -> Client {
+        self.client.clone()
     }
 
     /// The process ID of rclone.
@@ -371,7 +378,7 @@ impl Drop for Rclone {
 }
 
 /// Stops an rclone that a previous DriveCraft run did not stop.
-fn stop_previous(session_file: &Path) {
+pub(crate) fn stop_previous(session_file: &Path) {
     let Ok(data) = fs::read(session_file) else {
         return;
     };
@@ -450,7 +457,7 @@ pub fn make_private(path: &Path) -> Result<()> {
 }
 
 /// 256 random bits from the OS random source, as 64 hex digits.
-fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("the OS random source does not work");
     bytes.iter().map(|b| format!("{b:02x}")).collect()

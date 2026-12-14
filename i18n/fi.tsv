@@ -25,6 +25,7 @@
 	Activity	Toiminta
 	Add account	Lisää tili
 	Add the scope https://www.googleapis.com/auth/drive, and save.	Lisää käyttöalue https://www.googleapis.com/auth/drive ja tallenna.
+	All files in Finder (preview)	Kaikki tiedostot Finderissa (esiversio)
 	An open source client for OneDrive, Dropbox, Box, and more.\nSign in to your first account to start.	Avoimen lähdekoodin asiakasohjelma OneDrivelle, Dropboxille, Boxille ja muille.\nAloita kirjautumalla ensimmäiselle tilillesi.
 	Answer	Vastaus
 	Answer the question	Vastaa kysymykseen
@@ -75,7 +76,6 @@
 	The client ID or the client secret is not valid.	Asiakastunnus tai asiakassalaisuus ei kelpaa.
 	The server does not accept the key of this computer. The sync of this account waits until you sign in again.	Palvelin ei hyväksy tämän tietokoneen avainta. Tämän tilin synkronointi odottaa, kunnes kirjaudut uudelleen.
 	The server of "{name}" does not accept the key of this computer. Sign in again to continue the sync.	Tilin "{name}" palvelin ei hyväksy tämän tietokoneen avainta. Jatka synkronointia kirjautumalla uudelleen.
-	The sync starts after the sync that runs now.	Synkronointi alkaa käynnissä olevan synkronoinnin jälkeen.
 	This API key is of the pixeldrain user "{user}", not of "{old}". Sign in again with a key of "{old}". To sync the files of "{user}", add a new account.	Tämä API-avain kuuluu pixeldrain-käyttäjälle "{user}", ei käyttäjälle "{old}". Kirjaudu uudelleen käyttäjän "{old}" avaimella. Jos haluat synkronoida käyttäjän "{user}" tiedostot, lisää uusi tili.
 	This value is not valid.	Tämä arvo ei kelpaa.
 	To use a different Google app, type its client ID and client secret. To keep your Google app, leave both fields empty.	Jos haluat käyttää toista Google-sovellusta, kirjoita sen asiakastunnus ja asiakassalaisuus. Jos haluat pitää Google-sovelluksesi, jätä molemmat kentät tyhjiksi.
@@ -212,7 +212,6 @@
 	no connection to the Nextcloud server	ei yhteyttä Nextcloud-palvelimeen
 	no connection to the server. Check the server address	ei yhteyttä palvelimeen. Tarkista palvelimen osoite
 	no connection to {server}	ei yhteyttä palvelimeen {server}
-	no sync runs	mikään synkronointi ei ole käynnissä
 	Not now	Ei nyt
 	Nothing yet.	Ei vielä mitään.
 	Once a day, DriveCraft asks GitHub for a new version. It sends no data about you. Homebrew, Scoop, Flatpak, and the AUR update DriveCraft themselves.	Kerran päivässä DriveCraft kysyy GitHubilta uutta versiota. Se ei lähetä sinusta tietoja. Homebrew, Scoop, Flatpak ja AUR päivittävät DriveCraftin itse.
@@ -248,6 +247,7 @@
 	Select your cloud	Valitse pilvipalvelusi
 	Server address	Palvelimen osoite
 	Settings	Asetukset
+	Show all files in Finder	Näytä kaikki tiedostot Finderissa
 	Sign in	Kirjaudu
 	Sign in again	Kirjaudu uudelleen
 	Sign in again. The sync waits.	Kirjaudu uudelleen. Synkronointi odottaa.
@@ -311,6 +311,7 @@
 	This account has no folders.	Tällä tilillä ei ole kansioita.
 	This account syncs now. Wait until the sync is complete.	Tätä tiliä synkronoidaan nyt. Odota, kunnes synkronointi on valmis.
 	This computer has priority	Tämä tietokone on ensisijainen
+	To see your files, open Finder, select DriveCraft in the sidebar, and click Enable.	Näet tiedostosi, kun avaat Finderin, valitset sivupalkista DriveCraftin ja klikkaat Ota käyttöön.
 	this Infomaniak account has no kDrive	tällä Infomaniak-tilillä ei ole kDrivea
 	Turn off the folders that you want only online. Nothing downloads until you start the first sync.	Poista käytöstä kansiot, jotka haluat vain verkkoon. Mitään ei ladata, ennen kuin aloitat ensimmäisen synkronoinnin.
 	Two-factor code (only if your account uses it)	Kaksivaiheisen tunnistuksen koodi (vain jos tilisi käyttää sitä)
@@ -345,6 +346,8 @@
 	Your accounts on this computer.	Tilisi tällä tietokoneella.
 	Your OneDrive	Oma OneDrivesi
 	Your {provider} account has more than one drive. Choose the drive that syncs with this computer. To sync one more drive, add the account again.	{provider}-tililläsi on useampi kuin yksi asema. Valitse asema, joka synkronoidaan tämän tietokoneen kanssa. Jos haluat synkronoida toisen aseman, lisää tili uudelleen.
+	cannot show your files in Finder	tiedostojasi ei voi näyttää Finderissa
+	macOS could not change the location in Finder: {error}	macOS ei voinut muuttaa sijaintia Finderissa: {error}
 	this access key has no permission to read the bucket	tällä käyttöavaimella ei ole oikeutta lukea bucketia
 	{action} · in {folder}	{action} · sijainti: {folder}
 	{action} · in the root	{action} · juurikansiossa
@@ -385,3 +388,46 @@ unit	{n} GB	{n} Gt
 unit	{n} KB	{n} kt
 unit	{n} MB	{n} Mt
 unit	{n} TB	{n} Tt
+	Performance	Suorituskyky
+	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.
+	Transfers	Siirrot
+	Files moved in parallel.	Tiedostoja siirretään rinnakkain.
+	Checkers	Tarkistajat
+	Files compared in parallel while listing.	Tiedostoja verrataan rinnakkain luetteloinnin aikana.
+	Retries	Uudet yritykset
+	Times a whole transfer is retried before giving up.	Kuinka monta kertaa koko siirto yritetään uudelleen ennen luovuttamista.
+	Low-level retries	Matalan tason yritykset
+	Retries of a single read, write, or HTTP call.	Yksittäisen luku-, kirjoitus- tai HTTP-kutsun yritykset.
+	Multithread streams	Monisäikeiset virrat
+	Parallel connections to download one large file (OneDrive only).	Parallel connections to download one large file (OneDrive only).
+	A change applies at once, also to the sync that runs. It applies to all accounts.	Muutos tulee voimaan heti, myös käynnissä olevassa synkronoinnissa. Se koskee kaikkia tilejä.
+	Cannot change the speed limit	Nopeusrajaa ei voi muuttaa
+	Download failed	Lataus epäonnistui
+	DriveCraft did not sign out of "{name}", because the last sync stopped. The account and its folder stay.	DriveCraft ei kirjautunut ulos tililtä "{name}", koska viimeinen synkronointi pysähtyi. Tili ja sen kansio säilyvät.
+	DriveCraft did not sync a file yet.	DriveCraft ei ole vielä synkronoinut tiedostoja.
+	DriveCraft does not sync until you resume it, or until its next start.	DriveCraft ei synkronoi, ennen kuin jatkat synkronointia tai DriveCraft käynnistyy uudelleen.
+	KB/s	kt/s
+	Limit the download speed	Rajoita latausnopeutta
+	Limit the upload speed	Rajoita lähetysnopeutta
+	Limits	Rajat
+	More	Lisää
+	Not synced	Ei synkronoitu
+	Pause	Keskeytä
+	Resume	Jatka
+	Running	Käynnissä
+	Sign in to start	Aloita kirjautumalla
+	Sign in to your cloud storage to sync its files with this computer.	Kirjaudu pilvitallennustilaasi, niin sen tiedostot synkronoidaan tämän tietokoneen kanssa.
+	Stop	Pysäytä
+	Stopping the sync…	Pysäytetään synkronointia…
+	The last sync, and all syncs since DriveCraft started.	Viimeisin synkronointi ja kaikki synkronoinnit DriveCraftin käynnistyksen jälkeen.
+	The sync is paused	Synkronointi on keskeytetty
+	The sync is paused. It continues when you resume it.	Synkronointi on keskeytetty. Se jatkuu, kun jatkat sitä.
+	The sync of {name}	Synkronointi: {name}
+	Upload	Lähetys
+	Upload failed	Lähetys epäonnistui
+	Waiting	Odottaa
+	You stopped the sync. The next sync continues it.	Pysäytit synkronoinnin. Seuraava synkronointi jatkaa sitä.
+	{action}: {error}	{action}: {error}
+	{size} · {total} in total	{size} · yht. {total}
+	{size}/s	{size}/s
+@plural	{n} file waits|{n} files wait	{n} tiedosto odottaa|{n} tiedostoa odottaa

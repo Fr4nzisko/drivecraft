@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 
+use crate::browse::CloudItem;
 use crate::i18n::{t, tf};
 use serde::{Deserialize, Serialize};
 
@@ -33,8 +34,87 @@ pub struct Settings {
     /// Asks GitHub once a day for a new version, when no package manager
     /// updates DriveCraft (`update::wanted`). On by default.
     pub check_updates: bool,
+    /// The speed limits of all syncs together, in bytes per second. 0 is no
+    /// limit.
+    pub upload_limit: u64,
+    pub download_limit: u64,
+    /// Frees the local copies of the files on demand that nobody used for
+    /// `free_unused_days` (`ondemand::idle`). Off by default: the user
+    /// decides about the files that must work without a connection.
+    pub free_unused: bool,
+    pub free_unused_days: u32,
+    /// The transfer engine tuning, applied to every account. These map to
+    /// rclone flags and let DriveCraft use more of the Microsoft Graph
+    /// quota for large uploads without adding another binary.
+    pub perf: Perf,
     /// The accounts, in the order of the sidebar.
     pub accounts: Vec<Account>,
+}
+
+/// Tuning for the rclone transfer engine. Each field is an rclone flag
+/// value, applied to every bisync job. The defaults are rclone's own
+/// defaults; see the rclone docs for the meaning of each flag.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Perf {
+    /// `--transfers`: files moved in parallel. Does not apply to the
+    /// parts of a single large file (`multi_thread_streams`).
+    pub transfers: u32,
+    /// `--checkers`: files compared in parallel while listing.
+    pub checkers: u32,
+    /// `--tpslimit`: requests per second while a OneDrive account exists. 0
+    /// is the rate that DriveCraft selects (`rclone_env`). 3/s makes small
+    /// files 30 times slower.
+    pub tpslimit: f64,
+    /// `--tpslimit-burst`: requests allowed before `tpslimit` applies.
+    pub tpslimit_burst: u32,
+    /// `--retries`: retries of a whole transfer before rclone gives up.
+    pub retries: u32,
+    /// `--low-level-retries`: retries of a single read/write/HTTP call.
+    pub low_level_retries: u32,
+    /// `--multi-thread-streams`: the parallel connections of the download of
+    /// one large file. Only for OneDrive accounts.
+    pub multi_thread_streams: u32,
+    /// `--onedrive-chunk-size`: the chunk size of a Microsoft Graph upload
+    /// session, a multiple of 320 KiB (`rclone_env`). Larger chunks are
+    /// faster, but each transfer keeps one chunk in memory.
+    pub onedrive_chunk_size: String,
+}
+
+impl Perf {
+    /// The defaults of the first version of these settings. A file that has
+    /// them gets the new defaults: nobody chose these values.
+    fn first_defaults() -> Self {
+        Perf {
+            transfers: 4,
+            tpslimit: 3.0,
+            tpslimit_burst: 3,
+            multi_thread_streams: 4,
+            onedrive_chunk_size: "10Mi".to_string(),
+            ..Perf::default()
+        }
+    }
+}
+
+impl Default for Perf {
+    /// Measured with a personal OneDrive (December 2026): 60 files of 200 KB
+    /// took 29.6 s with 4 transfers, 17.5 s with 8, and 13.7 s with 16. An
+    /// 80 MB upload took 19.9 s with chunks of 10 MiB and 13.1 s with 40 MiB;
+    /// 80 MiB gave almost nothing more. A 100 MB download took 79 s with one
+    /// stream, 10 to 11 s with 8, and 21 s with 16 (one try). These tests were
+    /// too short to reach the request limit of OneDrive (`rclone_env`).
+    fn default() -> Self {
+        Perf {
+            transfers: 8,
+            checkers: 8,
+            tpslimit: 0.0,
+            tpslimit_burst: 1,
+            retries: 3,
+            low_level_retries: 10,
+            multi_thread_streams: 8,
+            onedrive_chunk_size: "40Mi".to_string(),
+        }
+    }
 }
 
 impl Default for Settings {
@@ -45,6 +125,11 @@ impl Default for Settings {
             download_blocked_files: false,
             start_at_login: true,
             check_updates: true,
+            upload_limit: 0,
+            download_limit: 0,
+            free_unused: false,
+            free_unused_days: 60,
+            perf: Perf::default(),
             accounts: Vec::new(),
         }
     }
@@ -71,9 +156,19 @@ pub struct Account {
     pub local_dir: PathBuf,
     /// The folders that sync to this computer, as paths from the root.
     pub pinned: BTreeSet<String>,
+    /// The folders inside a `pinned` folder that do not sync. The nearest
+    /// entry of `pinned` and `excluded` decides about a path (`keeps`).
+    pub excluded: BTreeSet<String>,
     /// Changes that the next sync applies.
     pub pending_pin: BTreeSet<String>,
     pub pending_unpin: BTreeSet<String>,
+    /// The files in the root that do not sync. All the others do, also new
+    /// ones. The names are as the provider gives them; they compare in the
+    /// NFC form (`has_name`).
+    pub files_off: BTreeSet<String>,
+    /// Changes of `files_off` that the next sync applies.
+    pub pending_files_on: BTreeSet<String>,
+    pub pending_files_off: BTreeSet<String>,
     /// Top-level local folders that the user keeps only on this computer.
     /// They do not sync, and DriveCraft does not ask about them again.
     pub local_only: BTreeSet<String>,
@@ -110,6 +205,53 @@ pub struct Account {
     /// and bisync would delete the local copies or upload them to the wrong
     /// account. Empty for the other providers.
     pub remote_user: String,
+    /// The OneDrive drive type ("personal" or "business"), detected at
+    /// sign-in. DriveCraft turns the multi-thread upload on only for a
+    /// business/SharePoint drive, because rclone uses one upload session
+    /// per file there. Empty for the other providers or accounts created
+    /// before DriveCraft saved this field.
+    pub drive_type: String,
+    /// Shows all files of the account in Finder, and downloads a
+    /// file when the user opens it (`ondemand`). Only on macOS. It does not
+    /// change the sync of `local_dir`.
+    pub in_finder: bool,
+    /// False: DriveCraft never syncs `local_dir` (only the last sync of a
+    /// sign-out does). The user then works only with the on-demand files.
+    /// The files in `local_dir` stay as they are.
+    pub local_sync: bool,
+    /// The files that the user hid from "Recent" (`hide_recent`). This is
+    /// only for the lists of DriveCraft: it changes no file, and no sync.
+    pub hidden_recent: Vec<HiddenFile>,
+}
+
+/// A file that does not show in "Recent".
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct HiddenFile {
+    /// The identifier online. Empty when the provider gives none.
+    pub id: String,
+    pub name: String,
+    /// Empty for a file of a different drive.
+    pub path: String,
+}
+
+impl HiddenFile {
+    pub fn of(item: &CloudItem) -> HiddenFile {
+        HiddenFile {
+            id: item.id.clone(),
+            name: item.name.clone(),
+            path: item.path.clone(),
+        }
+    }
+
+    /// The identifier finds a file after a move. The path finds it after an
+    /// app saved it as a new file, which gets a new identifier. One of them is
+    /// sufficient: a hidden file must not come back by itself.
+    pub fn is(&self, id: &str, path: &str) -> bool {
+        let key = |id| crate::links::online_id(id).to_ascii_lowercase();
+        (!id.is_empty() && key(id) == key(&self.id))
+            || (!path.is_empty() && nfc(path) == nfc(&self.path))
+    }
 }
 
 impl Default for Account {
@@ -122,8 +264,12 @@ impl Default for Account {
             remote_path: String::new(),
             local_dir: accounts_root(&home).join("OneDrive"),
             pinned: BTreeSet::new(),
+            excluded: BTreeSet::new(),
             pending_pin: BTreeSet::new(),
             pending_unpin: BTreeSet::new(),
+            files_off: BTreeSet::new(),
+            pending_files_on: BTreeSet::new(),
+            pending_files_off: BTreeSet::new(),
             local_only: BTreeSet::new(),
             needs_resync: true,
             awaiting_selection: false,
@@ -132,6 +278,10 @@ impl Default for Account {
             unreadable: BTreeSet::new(),
             needs_sign_in: false,
             remote_user: String::new(),
+            drive_type: String::new(),
+            in_finder: false,
+            local_sync: true,
+            hidden_recent: Vec::new(),
         }
     }
 }
@@ -357,9 +507,28 @@ impl Settings {
         Self::dir().join("rclone-session.json")
     }
 
+    /// The start of the name of each `sync_session_file`.
+    pub(crate) const SYNC_SESSION: &str = "rclone-session-";
+
+    /// The session file of the rclone that syncs one account.
+    pub(crate) fn sync_session_file(account: &str) -> PathBuf {
+        Self::dir().join(format!("{}{account}.json", Self::SYNC_SESSION))
+    }
+
     /// The list of the synced local files of one account after its last sync.
     pub fn snapshot_file(account: &str) -> PathBuf {
         Self::dir().join(format!("snapshot-{account}.json"))
+    }
+
+    /// The last synced files (`history.rs`).
+    pub fn history_file() -> PathBuf {
+        Self::data_dir().join("history.json")
+    }
+
+    /// An earlier build kept the last analysis of the disk here. The engine
+    /// removes the file at the start: the analysis is only in memory now.
+    pub fn disk_report_file() -> PathBuf {
+        Self::data_dir().join("disk-report.json")
     }
 
     /// The rclone configuration file of DriveCraft. It holds the accounts.
@@ -400,6 +569,9 @@ impl Settings {
     /// settings with one account at the top level, if any.
     fn parse(text: &str) -> Result<(Settings, Option<String>)> {
         let mut settings: Settings = toml::from_str(text)?;
+        if settings.perf == Perf::first_defaults() {
+            settings.perf = Perf::default();
+        }
         if !settings.accounts.is_empty() {
             return Ok((settings, None));
         }
@@ -456,7 +628,58 @@ impl Settings {
     }
 }
 
+/// A folder, or a file in the root, that no longer syncs
+/// (`Account::apply_pending`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Removed {
+    pub path: String,
+    /// The folders inside `path` whose local files stay: they did not sync
+    /// before, or they sync from now on.
+    pub stays: Vec<String>,
+    /// True for a file in the root.
+    pub file: bool,
+}
+
+/// The waiting changes that `Account::take_pending` took out.
+#[derive(Default)]
+pub struct Waiting {
+    pin: BTreeSet<String>,
+    unpin: BTreeSet<String>,
+    files_on: BTreeSet<String>,
+    files_off: BTreeSet<String>,
+}
+
+/// True when `names` has `name`, in any Unicode form.
+fn has_name(names: &BTreeSet<String>, name: &str) -> bool {
+    !names.is_empty() && {
+        let name = nfc(name);
+        names.iter().any(|n| nfc(n) == name)
+    }
+}
+
+/// Removes `name` from `names`, in any Unicode form. Returns true when it
+/// was there.
+fn remove_name(names: &mut BTreeSet<String>, name: &str) -> bool {
+    let (before, name) = (names.len(), nfc(name));
+    names.retain(|n| nfc(n) != name);
+    names.len() != before
+}
+
 impl Account {
+    pub fn is_hidden_recent(&self, item: &CloudItem) -> bool {
+        self.hidden_recent
+            .iter()
+            .any(|h| h.is(&item.id, &item.path))
+    }
+
+    /// Hides a file from "Recent", or shows it again. The file stays as it is.
+    pub fn hide_recent(&mut self, file: HiddenFile, hide: bool) {
+        self.hidden_recent.retain(|h| !h.is(&file.id, &file.path));
+        if hide {
+            self.hidden_recent.push(file);
+        }
+    }
+
     /// The rclone path of the account root, for example "onedrive:".
     /// The remote for rclone, for example "onedrive:" or
     /// "s3:bucket/folder/" (`remote_path`). A path ends with a slash: then
@@ -467,61 +690,300 @@ impl Account {
         remote_fs(&self.id, &self.remote_path)
     }
 
+    /// True when `path` syncs with the selection of the last sync.
+    pub fn keeps(&self, path: &str) -> bool {
+        nearest(path, self.entries())
+    }
+
+    fn entries(&self) -> impl Iterator<Item = (&String, bool)> {
+        let on = self.pinned.iter().map(|p| (p, true));
+        on.chain(self.excluded.iter().map(|p| (p, false)))
+    }
+
+    /// True when `path` syncs after the next sync applied the changes.
+    fn will_keep(&self, path: &str) -> bool {
+        nearest(path, self.next_entries())
+    }
+
+    /// The entries with the changes that wait.
+    pub(crate) fn next_entries(&self) -> impl Iterator<Item = (&String, bool)> {
+        let changed = |p: &String| self.pending_pin.contains(p) || self.pending_unpin.contains(p);
+        self.entries()
+            .filter(move |(p, _)| !changed(p))
+            .chain(self.pending_pin.iter().map(|p| (p, true)))
+            .chain(self.pending_unpin.iter().map(|p| (p, false)))
+    }
+
     pub fn keep_state(&self, path: &str) -> KeepState {
-        let parent_kept = self
-            .pinned
-            .iter()
-            .filter(|p| !self.pending_unpin.contains(*p))
-            .chain(self.pending_pin.iter())
-            .any(|p| is_strictly_under(path, p));
-        if parent_kept {
-            KeepState::Inherited
-        } else if self.pending_unpin.contains(path) {
+        let parent_kept = path
+            .rsplit_once('/')
+            .is_some_and(|(parent, _)| self.will_keep(parent));
+        if self.pending_unpin.contains(path) {
             KeepState::Pending { keep: false }
         } else if self.pending_pin.contains(path) {
             KeepState::Pending { keep: true }
-        } else if self.pinned.contains(path) {
-            KeepState::Kept
-        } else {
+        } else if !self.will_keep(path) {
             KeepState::NotKept
+        } else if parent_kept {
+            KeepState::Inherited
+        } else {
+            KeepState::Kept
         }
+    }
+
+    /// How the UI shows an online file. A file in the root has a switch
+    /// (`set_keep_file`); a file in a folder follows its folder. It gives the
+    /// same answer as `filter_rules`.
+    pub fn file_state(&self, path: &str, download_blocked_files: bool) -> KeepState {
+        if !self.file_can_sync(path, download_blocked_files) {
+            return KeepState::NotKept;
+        }
+        let Some((parent, _)) = path.rsplit_once('/') else {
+            return if has_name(&self.pending_files_off, path) {
+                KeepState::Pending { keep: false }
+            } else if has_name(&self.pending_files_on, path) {
+                KeepState::Pending { keep: true }
+            } else if has_name(&self.files_off, path) {
+                KeepState::NotKept
+            } else if self.awaiting_selection {
+                KeepState::Pending { keep: true }
+            } else {
+                KeepState::Kept
+            };
+        };
+        match (self.keeps(parent), self.will_keep(parent)) {
+            (true, true) => KeepState::Inherited,
+            (false, false) => KeepState::NotKept,
+            (_, keep) => KeepState::Pending { keep },
+        }
+    }
+
+    /// False for a file that the filter rules always exclude: a system file,
+    /// a file that cannot sync, or a blocked file.
+    pub fn file_can_sync(&self, path: &str, download_blocked_files: bool) -> bool {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        !crate::snapshot::is_junk(name)
+            && !has_name(&self.skipped_files, path)
+            && (download_blocked_files || !has_name(&self.blocked_files, path))
+    }
+
+    /// Records a switch change of a file in the root. The next sync applies
+    /// it. Before the first sync, no local copy exists, so the change applies
+    /// at once.
+    pub fn set_keep_file(&mut self, name: &str, keep: bool) {
+        if !is_safe_relative(name) || name.contains('/') {
+            return;
+        }
+        let was_on = remove_name(&mut self.pending_files_on, name);
+        let was_off = remove_name(&mut self.pending_files_off, name);
+        if self.awaiting_selection {
+            remove_name(&mut self.files_off, name);
+            if !keep {
+                self.files_off.insert(name.to_string());
+            }
+            return;
+        }
+        let synced = !has_name(&self.files_off, name);
+        match keep {
+            true if !was_off && !synced => self.pending_files_on.insert(name.to_string()),
+            false if !was_on && synced => self.pending_files_off.insert(name.to_string()),
+            _ => false,
+        };
+    }
+
+    /// The folders and the files that sync now and that the user switched
+    /// off.
+    pub fn switched_off(&self) -> impl Iterator<Item = &String> {
+        let folders = self.pending_unpin.iter().filter(|p| self.keeps(p));
+        let files = self.pending_files_off.iter();
+        folders.chain(files.filter(|f| !has_name(&self.files_off, f)))
     }
 
     /// Records a switch change. The next sync applies it.
     pub fn set_keep(&mut self, path: &str, keep: bool) {
+        // The switch of a folder is also for the folders inside it.
+        self.pending_pin.retain(|p| !is_strictly_under(p, path));
+        self.pending_unpin.retain(|p| !is_strictly_under(p, path));
         if keep {
             // The user tries again a folder that DriveCraft switched off. If
             // it still gives the error, DriveCraft switches it off again.
             self.unreadable.remove(&nfc(path));
             self.local_only.remove(path);
-            if !self.pending_unpin.remove(path) && !self.pinned.contains(path) {
+            if !self.pending_unpin.remove(path) && !self.will_keep(path) {
                 self.pending_pin.insert(path.to_string());
             }
-        } else if !self.pending_pin.remove(path) && self.pinned.contains(path) {
+        } else if !self.pending_pin.remove(path) && self.will_keep(path) {
             self.pending_unpin.insert(path.to_string());
         }
     }
 
-    pub fn has_pending(&self) -> bool {
-        !self.pending_pin.is_empty() || !self.pending_unpin.is_empty()
+    /// `set_keep` for a folder and for all folders inside it: also those
+    /// that have a different switch. `set_keep` alone does nothing when `path`
+    /// has the state `keep` already, or when only folders inside it sync.
+    pub fn set_keep_all(&mut self, path: &str, keep: bool) {
+        self.set_keep(path, keep);
+        let mut other: Vec<String> = self
+            .next_entries()
+            .filter(|(p, on)| *on != keep && is_strictly_under(p, path))
+            .map(|(p, _)| p.clone())
+            .collect();
+        // The outer folders first: their change includes the inner ones.
+        other.sort();
+        for p in other {
+            self.set_keep(&p, keep);
+        }
     }
 
-    /// Moves the pending changes into `pinned`. Returns the folders that no
-    /// longer sync, so that the caller can remove their local copies.
-    pub fn apply_pending(&mut self) -> Vec<String> {
-        let removed: Vec<String> = std::mem::take(&mut self.pending_unpin)
-            .into_iter()
-            .collect();
-        for p in &removed {
-            self.pinned.remove(p);
+    /// True when a waiting change removes a folder or a file that syncs now. Then a
+    /// sync with the old selection must run first: it protects the files.
+    pub fn removes_folders(&self) -> bool {
+        self.switched_off().next().is_some()
+    }
+
+    pub fn has_pending(&self) -> bool {
+        !self.pending_pin.is_empty()
+            || !self.pending_unpin.is_empty()
+            || !self.pending_files_on.is_empty()
+            || !self.pending_files_off.is_empty()
+    }
+
+    /// True when a sync also makes and removes the folders without files, so
+    /// that a selected folder shows on this computer with all its subfolders.
+    /// S3 has no real folders: bisync would remove a new empty folder again.
+    pub fn syncs_empty_folders(&self) -> bool {
+        crate::providers::provider(&self.provider).is_some_and(|p| p.backend != "s3")
+    }
+
+    /// Moves the pending changes into `pinned`, `excluded`, and `files_off`.
+    /// Returns the folders and the files that synced until now and no longer sync, so that the caller
+    /// can remove their local copies.
+    pub fn apply_pending(&mut self) -> Vec<Removed> {
+        let off = std::mem::take(&mut self.pending_unpin);
+        let on = std::mem::take(&mut self.pending_pin);
+        let old_excluded = self.excluded.clone();
+        // A folder that did not sync can have files that are only on this
+        // computer, so its local files stay.
+        let removed: Vec<String> = off.iter().filter(|p| self.keeps(p)).cloned().collect();
+        for p in off.iter().chain(&on) {
+            self.pinned.retain(|q| q != p && !is_strictly_under(q, p));
+            self.excluded.retain(|q| q != p && !is_strictly_under(q, p));
         }
-        self.pinned.append(&mut self.pending_pin);
-        // A folder inside a kept folder needs no entry of its own.
-        let all = self.pinned.clone();
-        self.pinned
-            .retain(|p| !all.iter().any(|a| is_strictly_under(p, a)));
+        self.pinned.extend(on);
+        self.excluded.extend(off);
+        self.remove_useless_entries();
         self.needs_resync = true;
+        for name in std::mem::take(&mut self.pending_files_on) {
+            remove_name(&mut self.files_off, &name);
+        }
+        let mut files = Vec::new();
+        for path in std::mem::take(&mut self.pending_files_off) {
+            if !has_name(&self.files_off, &path) {
+                self.files_off.insert(path.clone());
+                files.push(Removed {
+                    path,
+                    stays: Vec::new(),
+                    file: true,
+                });
+            }
+        }
         removed
+            .into_iter()
+            .map(|path| Removed {
+                stays: old_excluded
+                    .iter()
+                    .chain(&self.pinned)
+                    .filter(|p| is_strictly_under(p, &path))
+                    .cloned()
+                    .collect(),
+                path,
+                file: false,
+            })
+            .chain(files)
+            .collect()
+    }
+
+    /// `apply_pending` only for the switch-off of `folders` (and of files in
+    /// the root), with the changes
+    /// inside them. The other changes still wait.
+    pub fn apply_some(&mut self, folders: &[String]) -> Vec<Removed> {
+        let now = |p: &String| {
+            folders
+                .iter()
+                .any(|f| p == f || is_strictly_under(&nfc(p), &nfc(f)))
+        };
+        let split = |set: &mut BTreeSet<String>| {
+            let (stay, wait) = std::mem::take(set).into_iter().partition(now);
+            *set = stay;
+            wait
+        };
+        let mut on: BTreeSet<String> = split(&mut self.pending_pin);
+        let mut off: BTreeSet<String> = split(&mut self.pending_unpin);
+        let mut files_off: BTreeSet<String> = split(&mut self.pending_files_off);
+        let mut files_on = std::mem::take(&mut self.pending_files_on);
+        let removed = match self.pending_unpin.is_empty() && self.pending_files_off.is_empty() {
+            true => Vec::new(),
+            false => self.apply_pending(),
+        };
+        self.pending_pin.append(&mut on);
+        self.pending_unpin.append(&mut off);
+        self.pending_files_on.append(&mut files_on);
+        self.pending_files_off.append(&mut files_off);
+        removed
+    }
+
+    /// True when bisync lists this folder with the selection now: a synced
+    /// folder, or a folder around one.
+    pub fn lists_folder(&self, path: &str) -> bool {
+        let path = nfc(path);
+        self.is_synced_path(&format!("{path}/x"))
+            || self
+                .pinned
+                .iter()
+                .any(|p| is_strictly_under(&nfc(p), &path))
+    }
+
+    /// Takes the waiting changes of the `folders`, and of the folders inside
+    /// them, out of this change, and of files in the root. The caller puts
+    /// them back (`put_back`) after `apply_pending`, for the next sync.
+    pub fn take_pending(&mut self, folders: &[String]) -> Waiting {
+        let inside = |p: &String| folders.iter().any(|f| p == f || is_strictly_under(p, f));
+        let split = |set: &mut BTreeSet<String>| {
+            let (out, stay) = std::mem::take(set).into_iter().partition(inside);
+            *set = stay;
+            out
+        };
+        Waiting {
+            pin: split(&mut self.pending_pin),
+            unpin: split(&mut self.pending_unpin),
+            files_on: split(&mut self.pending_files_on),
+            files_off: split(&mut self.pending_files_off),
+        }
+    }
+
+    pub fn put_back(&mut self, mut waiting: Waiting) {
+        self.pending_pin.append(&mut waiting.pin);
+        self.pending_unpin.append(&mut waiting.unpin);
+        self.pending_files_on.append(&mut waiting.files_on);
+        self.pending_files_off.append(&mut waiting.files_off);
+    }
+
+    /// An entry that does not change the state of its parent folder is not
+    /// necessary: a folder inside a synced folder syncs too.
+    fn remove_useless_entries(&mut self) {
+        let mut entries: Vec<(String, bool)> =
+            self.entries().map(|(p, on)| (p.clone(), on)).collect();
+        entries.sort_by_key(|(p, _)| p.matches('/').count());
+        let mut used: Vec<(String, bool)> = Vec::new();
+        for (path, on) in entries {
+            if nearest(&path, used.iter().map(|(p, on)| (p, *on))) != on {
+                used.push((path, on));
+            }
+        }
+        let side = |keep: bool| {
+            let side = used.iter().filter(move |(_, on)| *on == keep);
+            side.map(|(p, _)| p.clone()).collect()
+        };
+        (self.pinned, self.excluded) = (side(true), side(false));
     }
 
     /// Records a top-level folder that the provider does not let rclone
@@ -544,10 +1006,23 @@ impl Account {
             path == name || is_strictly_under(&path, &name)
         };
         self.pinned.retain(|p| !inside(p));
+        self.excluded.retain(|p| !inside(p));
         self.pending_pin.retain(|p| !inside(p));
         self.pending_unpin.retain(|p| !inside(p));
         self.needs_resync = true;
         true
+    }
+
+    /// The local copies of a file in the root, in the NFC and the NFD form of
+    /// its name. Links and folders are not copies.
+    pub fn local_file_forms(&self, name: &str) -> impl Iterator<Item = PathBuf> {
+        let mut forms = vec![nfc(name), nfd(name)];
+        forms.dedup();
+        let safe = is_safe_relative(name) && !name.contains('/');
+        let paths: Vec<PathBuf> = forms.iter().map(|f| self.local_dir.join(f)).collect();
+        paths.into_iter().filter(move |p| {
+            safe && fs::symlink_metadata(p).is_ok_and(|meta| meta.file_type().is_file())
+        })
     }
 
     /// True when the top-level or nested `folder` holds a file on this
@@ -616,7 +1091,7 @@ impl Account {
     pub fn unpins_without_files(&self) -> Vec<String> {
         self.pending_unpin
             .iter()
-            .filter(|p| !self.has_local_files(p))
+            .filter(|p| self.keeps(p) && !self.has_local_files(p))
             .cloned()
             .collect()
     }
@@ -650,7 +1125,11 @@ impl Account {
             let removed = self.remove_copy_without_files(folder);
             if removed.is_ok() {
                 self.pending_unpin.remove(folder);
+                self.pinned.retain(|q| !is_strictly_under(q, folder));
+                self.excluded.retain(|q| !is_strictly_under(q, folder));
                 self.pinned.remove(folder);
+                self.excluded.insert(folder.clone());
+                self.remove_useless_entries();
                 self.needs_resync = true;
             }
             results.push((folder.clone(), removed));
@@ -675,6 +1154,20 @@ impl Account {
             .cloned()
             .chain(new)
             .chain(hidden)
+            // Files that the user put in a folder that does not sync.
+            .chain(
+                self.excluded
+                    .iter()
+                    .filter(|p| self.has_local_files(p))
+                    .cloned(),
+            )
+            // A local file with the name of a file that does not sync.
+            .chain(
+                self.files_off
+                    .iter()
+                    .filter(|f| self.local_file_forms(f).next().is_some())
+                    .cloned(),
+            )
             .collect();
         out.sort_by_key(|n| n.to_lowercase());
         out.dedup();
@@ -704,6 +1197,10 @@ impl Account {
     /// a folder, an entry, or a name that DriveCraft cannot read gives an
     /// error; else it is skipped.
     fn local_folders(&self, strict: bool) -> std::io::Result<(Vec<String>, Vec<String>)> {
+        // The link shows the files online: none of them is only here.
+        if crate::cloud_link::is_link(&self.local_dir, &dirs::home_dir().unwrap_or_default()) {
+            return Ok(Default::default());
+        }
         let entries = fs::read_dir(&self.local_dir)?;
         // macOS can store a name in NFD and OneDrive in NFC, so compare in NFC.
         let known: BTreeSet<String> = self
@@ -769,10 +1266,11 @@ impl Account {
     /// a file in the root, or a file in a synced folder.
     pub fn is_synced_path(&self, rel: &str) -> bool {
         if !rel.contains('/') {
-            return true;
+            return !has_name(&self.files_off, rel);
         }
         let rel = nfc(rel);
-        self.pinned.iter().any(|p| is_strictly_under(&rel, &nfc(p)))
+        let forms: Vec<(String, bool)> = self.entries().map(|(p, on)| (nfc(p), on)).collect();
+        nearest(&rel, forms.iter().map(|(p, on)| (p, *on)))
     }
 
     /// The rclone filter rules: no system files, no files that cannot sync,
@@ -780,6 +1278,11 @@ impl Account {
     /// the root and the synced folders.
     pub fn filter_rules(&self, download_blocked_files: bool) -> String {
         let mut out = String::from("# Generated by DriveCraft. Do not edit.\n");
+        // The file lists of older versions have no folders. A change of the
+        // rules makes the next sync a resync, which never deletes.
+        if self.syncs_empty_folders() {
+            out.push_str("# Empty folders sync too.\n");
+        }
         for junk in crate::snapshot::JUNK {
             out.push_str(&format!("- {junk}\n"));
         }
@@ -791,7 +1294,8 @@ impl Account {
             .blocked_files
             .iter()
             .filter(|_| !download_blocked_files);
-        for path in self.skipped_files.iter().chain(blocked) {
+        let off = self.files_off.iter();
+        for path in self.skipped_files.iter().chain(blocked).chain(off) {
             let mut forms = vec![nfc(path), nfd(path)];
             forms.dedup();
             for form in forms {
@@ -801,11 +1305,18 @@ impl Account {
         out.push_str("+ /*\n");
         // A name can be NFC on one side and NFD on the other, so a name
         // that has two forms gets a rule for each form.
-        for p in &self.pinned {
+        // The first rule that matches wins, so the rules of the inner folders
+        // come first.
+        let mut entries: Vec<(&String, bool)> = self.entries().collect();
+        if !self.excluded.is_empty() {
+            entries.sort_by_key(|(p, _)| std::cmp::Reverse(p.matches('/').count()));
+        }
+        for (p, on) in entries {
+            let sign = if on { '+' } else { '-' };
             let mut forms = vec![nfc(p), nfd(p)];
             forms.dedup();
             for form in forms {
-                out.push_str(&format!("+ /{}/**\n", escape_glob(&form)));
+                out.push_str(&format!("{sign} /{}/**\n", escape_glob(&form)));
             }
         }
         out.push_str("- **\n");
@@ -818,12 +1329,16 @@ impl Account {
 /// Later, bisync stops if the file has a different MD5, until the next
 /// resync. `stored_md5` is the content of that file, if it exists.
 pub fn filters_match_last_resync(rules: &str, stored_md5: Option<&str>) -> bool {
+    stored_md5.is_some_and(|stored| stored.trim().eq_ignore_ascii_case(&filters_md5(rules)))
+}
+
+/// The MD5 of the filter rules, as bisync stores it.
+pub fn filters_md5(rules: &str) -> String {
     use md5::{Digest, Md5};
-    let current: String = Md5::digest(rules.as_bytes())
+    Md5::digest(rules.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
-        .collect();
-    stored_md5.is_some_and(|stored| stored.trim().eq_ignore_ascii_case(&current))
+        .collect()
 }
 
 /// Gives the files of a settings folder from before more accounts the names
@@ -845,7 +1360,7 @@ fn rename_one_account_files(dir: &Path, id: &str) {
     }
 }
 
-pub(crate) fn nfc(s: &str) -> String {
+pub fn nfc(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     s.nfc().collect()
 }
@@ -941,7 +1456,7 @@ fn writable(_dir: &Dir, _name: &std::ffi::OsStr) -> std::io::Result<()> {
 
 /// True when a part of `relative` in `base` is a link, from the first part
 /// to the last one. A missing part ends the check: nothing is below it.
-fn link_on_path(base: &Path, relative: &str) -> bool {
+pub(crate) fn link_on_path(base: &Path, relative: &str) -> bool {
     let mut path = base.to_path_buf();
     for part in Path::new(relative).components() {
         path.push(part);
@@ -954,7 +1469,16 @@ fn link_on_path(base: &Path, relative: &str) -> bool {
     false
 }
 
-fn is_strictly_under(path: &str, ancestor: &str) -> bool {
+/// The state of the nearest entry: `path` itself, or a folder around it.
+/// Without an entry, false.
+pub(crate) fn nearest<'a>(path: &str, entries: impl Iterator<Item = (&'a String, bool)>) -> bool {
+    entries
+        .filter(|(p, _)| *p == path || is_strictly_under(path, p))
+        .max_by_key(|(p, _)| p.len())
+        .is_some_and(|(_, on)| on)
+}
+
+pub(crate) fn is_strictly_under(path: &str, ancestor: &str) -> bool {
     path.len() > ancestor.len() + 1
         && path.starts_with(ancestor)
         && path.as_bytes()[ancestor.len()] == b'/'
@@ -1000,6 +1524,61 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_recent_file_stays_hidden_after_a_move_or_a_save() {
+        let item = |id: &str, path: &str| CloudItem {
+            id: id.into(),
+            name: path.rsplit('/').next().unwrap().into(),
+            path: path.into(),
+            ..CloudItem::default()
+        };
+        let mut a = Account::default();
+        a.hide_recent(
+            HiddenFile::of(&item("d#A", "Docs/Informaci\u{f3}n.docx")),
+            true,
+        );
+        a.hide_recent(HiddenFile::of(&item("x#B", "")), true);
+        for (id, path, hidden) in [
+            ("D#a", "Other/New.docx", true),
+            ("d#C", "Docs/Informacio\u{301}n.docx", true),
+            ("", "Docs/Informaci\u{f3}n.docx", true),
+            ("x#b", "", true),
+            ("d#C", "Docs/Other.docx", false),
+            ("x#C", "", false),
+            ("", "", false),
+        ] {
+            assert_eq!(a.is_hidden_recent(&item(id, path)), hidden, "{id} {path}");
+        }
+        let all = Settings {
+            accounts: vec![a.clone(), Account::default()],
+            ..Settings::default()
+        };
+        let text = toml::to_string(&all).unwrap();
+        let again: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(again.accounts[0].hidden_recent, a.hidden_recent);
+        a.hide_recent(HiddenFile::of(&item("d#A", "Other/New.docx")), false);
+        assert_eq!(a.hidden_recent.len(), 1);
+    }
+
+    #[test]
+    fn only_the_first_performance_defaults_change() {
+        let perf = |transfers: u32| {
+            let settings = Settings {
+                perf: Perf {
+                    transfers,
+                    ..Perf::first_defaults()
+                },
+                ..Settings::default()
+            };
+            let text = toml::to_string(&settings).unwrap();
+            Settings::parse(&text).unwrap().0.perf
+        };
+        assert_eq!(perf(4), Perf::default());
+        // The user chose another value.
+        assert_eq!(perf(6).transfers, 6);
+        assert_eq!(perf(6).onedrive_chunk_size, "10Mi");
+    }
+
+    #[test]
     fn the_remote_has_the_path_of_the_account() {
         assert_eq!(settings(&[]).remote_fs(), "onedrive:");
         let s3 = Account {
@@ -1022,6 +1601,76 @@ mod tests {
     }
 
     #[test]
+    fn a_file_follows_its_folder_and_a_root_file_syncs() {
+        let mut s = settings(&["Docs"]);
+        assert_eq!(s.file_state("a.txt", false), KeepState::Kept);
+        assert_eq!(s.file_state("Docs/a.txt", false), KeepState::Inherited);
+        assert_eq!(s.file_state("Music/a.mp3", false), KeepState::NotKept);
+        s.set_keep("Music", true);
+        s.set_keep("Docs", false);
+        let pending = |keep| KeepState::Pending { keep };
+        assert_eq!(s.file_state("Music/a.mp3", false), pending(true));
+        assert_eq!(s.file_state("Docs/Sub/a.txt", false), pending(false));
+        // Files that the filter rules exclude stay only online.
+        assert_eq!(s.file_state(".DS_Store", false), KeepState::NotKept);
+        s.blocked_files = ["caf\u{e9}.zip".to_string()].into();
+        let nfd = "cafe\u{301}.zip";
+        assert_eq!(s.file_state(nfd, false), KeepState::NotKept);
+        assert_eq!(s.file_state(nfd, true), KeepState::Kept);
+        s.awaiting_selection = true;
+        assert_eq!(s.file_state("a.txt", false), pending(true));
+    }
+
+    #[test]
+    fn a_root_file_can_stay_online() {
+        let (composed, decomposed) = ("caf\u{e9}.txt", "cafe\u{301}.txt");
+        let mut s = settings(&["Docs"]);
+        s.needs_resync = false;
+        s.set_keep_file(composed, false);
+        assert_eq!(
+            s.file_state(composed, false),
+            KeepState::Pending { keep: false }
+        );
+        assert!(s.has_pending() && s.removes_folders());
+        // Until the next sync, the old selection is valid.
+        assert!(s.is_synced_path(decomposed));
+        // An undo leaves nothing, also in the other Unicode form.
+        s.set_keep_file(decomposed, true);
+        assert!(!s.has_pending());
+
+        s.set_keep_file(composed, false);
+        s.set_keep("Docs", false);
+        let removed = s.apply_some(&[composed.to_string()]);
+        assert_eq!(removed.len(), 1);
+        assert!(removed[0].file && removed[0].path == composed);
+        assert!(s.needs_resync && s.pending_unpin.contains("Docs"));
+        assert_eq!(s.file_state(composed, false), KeepState::NotKept);
+        assert!(!s.is_synced_path(decomposed) && s.is_synced_path("other.txt"));
+        // The rules are for both forms, and come before the root files.
+        let rules = s.filter_rules(false);
+        let root = rules.find("+ /*\n").unwrap();
+        for name in [composed, decomposed] {
+            assert!(rules.find(&format!("- /{name}\n")).unwrap() < root);
+        }
+
+        s.set_keep_file(decomposed, true);
+        s.set_keep("Docs", true);
+        assert!(!s.removes_folders());
+        assert!(s.apply_pending().is_empty());
+        assert!(s.files_off.is_empty() && s.is_synced_path(composed));
+
+        // Only a plain name in the root, and at once before the first sync.
+        s.set_keep_file("Docs/a.txt", false);
+        s.set_keep_file("..", false);
+        assert!(!s.has_pending());
+        s.awaiting_selection = true;
+        s.set_keep_file("a.txt", false);
+        assert!(!s.has_pending() && s.files_off.contains("a.txt"));
+        s.set_keep_file("a.txt", true);
+        assert!(s.files_off.is_empty());
+    }
+
+    #[test]
     fn set_keep_and_undo_leaves_no_pending_change() {
         let mut s = settings(&["Docs"]);
         s.set_keep("Photos", true);
@@ -1029,6 +1678,61 @@ mod tests {
         s.set_keep("Docs", false);
         s.set_keep("Docs", true);
         assert!(!s.has_pending());
+    }
+
+    #[test]
+    fn a_folder_inside_a_synced_folder_can_stay_online() {
+        let mut s = settings(&["Docs"]);
+        s.set_keep("Docs/Old", false);
+        assert_eq!(s.keep_state("Docs/Old"), KeepState::Pending { keep: false });
+        assert!(s.removes_folders());
+        // Until the next sync, the old selection is valid.
+        assert!(s.is_synced_path("Docs/Old/a.txt"));
+        let removed = s.apply_pending();
+        assert_eq!(removed[0].path, "Docs/Old");
+        assert_eq!(s.keep_state("Docs"), KeepState::Kept);
+        assert_eq!(s.keep_state("Docs/New"), KeepState::Inherited);
+        assert_eq!(s.keep_state("Docs/Old"), KeepState::NotKept);
+        assert_eq!(s.keep_state("Docs/Old/Sub"), KeepState::NotKept);
+        assert!(s.is_synced_path("Docs/a.txt") && !s.is_synced_path("Docs/Old/a.txt"));
+        assert!(s.is_synced_path("Docs/Older/a.txt"));
+
+        // A folder inside it can sync again: the inner rule comes first.
+        s.set_keep("Docs/Old/Best", true);
+        assert!(s.apply_pending().is_empty());
+        assert!(s.is_synced_path("Docs/Old/Best/a.txt"));
+        let rules = s.filter_rules(false);
+        assert!(rules.ends_with("+ /Docs/Old/Best/**\n- /Docs/Old/**\n+ /Docs/**\n- **\n"));
+
+        // The files of a folder that did not sync stay on this computer.
+        s.set_keep("Docs", false);
+        let removed = s.apply_pending();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].stays, vec!["Docs/Old"]);
+        assert!(s.pinned.is_empty() && s.excluded.is_empty());
+
+        // On again, with one folder off at once: nothing synced, so no local
+        // copy goes.
+        s.set_keep("Docs", true);
+        s.set_keep("Docs/Old", false);
+        assert!(!s.removes_folders());
+        assert!(s.unpins_without_files().is_empty());
+        assert!(s.apply_pending().is_empty());
+        assert_eq!(s.keep_state("Docs/Old"), KeepState::NotKept);
+        // The folder around it goes on: all folders inside sync.
+        s.set_keep("Docs/Old", true);
+        assert_eq!(s.keep_state("Docs/Old"), KeepState::Pending { keep: true });
+        s.apply_pending();
+        assert_eq!(s.keep_state("Docs/Old"), KeepState::Inherited);
+        assert!(s.excluded.is_empty());
+
+        // Off around a folder that stays on.
+        s.set_keep("Docs", false);
+        s.set_keep("Docs/Work", true);
+        let removed = s.apply_pending();
+        assert_eq!(removed[0].stays, vec!["Docs/Work"]);
+        assert_eq!(s.pinned.iter().collect::<Vec<_>>(), vec!["Docs/Work"]);
+        assert!(s.excluded.is_empty());
     }
 
     #[test]
@@ -1208,7 +1912,8 @@ mod tests {
         s.set_keep("Docs", true);
         s.set_keep("Music", false);
         let removed = s.apply_pending();
-        assert_eq!(removed, vec!["Music".to_string()]);
+        let paths: Vec<&str> = removed.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, vec!["Music"]);
         assert_eq!(s.pinned.iter().collect::<Vec<_>>(), vec!["Docs"]);
         assert!(s.needs_resync);
     }
@@ -1219,6 +1924,7 @@ mod tests {
         assert_eq!(
             s.filter_rules(false),
             "# Generated by DriveCraft. Do not edit.\n\
+             # Empty folders sync too.\n\
              - .DS_Store\n- ._*\n- Thumbs.db\n- desktop.ini\n- ~$*\n- .~lock.*\n\
              + /*\n+ /A \\[1\\]/**\n+ /B\\*/**\n- **\n"
         );

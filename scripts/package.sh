@@ -16,6 +16,8 @@
 # name) and optional MACOS_KEYCHAIN, the app gets a Developer ID signature
 # with the hardened runtime and a secure timestamp, ready for notarization
 # (scripts/notarize.sh). Without them, it gets an ad-hoc signature.
+#
+# For a test copy next to an installed DriveCraft, set MACOS_BUNDLE_ID.
 set -euo pipefail
 
 target=$1
@@ -149,6 +151,7 @@ case "$target" in
         region=$(echo "${code#"$lang"}" | tr '[:lower:]' '[:upper:]')
         localizations+="<string>$lang$region</string>"
     done
+    bundle_id="${MACOS_BUNDLE_ID:-io.github.fballiano.drivecraft}"
     cat >"$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -156,7 +159,7 @@ case "$target" in
 <dict>
     <key>CFBundleName</key><string>DriveCraft</string>
     <key>CFBundleDisplayName</key><string>DriveCraft</string>
-    <key>CFBundleIdentifier</key><string>io.github.fballiano.drivecraft</string>
+    <key>CFBundleIdentifier</key><string>$bundle_id</string>
     <key>CFBundleExecutable</key><string>DriveCraft</string>
     <key>CFBundleIconFile</key><string>DriveCraft</string>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -184,6 +187,50 @@ EOF
     fi
     # The inner executable first, then the bundle with its main executable.
     "${sign[@]}" "$app/Contents/MacOS/rclone"
+    # The context menu of the synced folders in Finder. The extension writes its
+    # requests to a private folder (finder_menu.rs).
+    case "$target" in x86_64*) arch=x86_64 ;; *) arch=arm64 ;; esac
+    mkdir -p "$app/Contents/PlugIns"
+    # The app and the extensions share this folder in the home folder.
+    folder="Library/Application Support/$bundle_id.finder"
+    macos/FinderMenu/build.sh "$arch" "$app/Contents/PlugIns" \
+        "$bundle_id" "$folder" "${plain_version:-0.0.0}"
+    menu_entitlements="$stage/menu.entitlements"
+    cp macos/FinderMenu/menu.entitlements "$menu_entitlements"
+    plutil -insert \
+        'com\.apple\.security\.temporary-exception\.files\.home-relative-path\.read-write' \
+        -json "[\"/Library/Application Support/$bundle_id.menu/\"]" "$menu_entitlements"
+    # The window "Share" asks the engine.
+    plutil -insert 'com\.apple\.security\.network\.client' -bool true "$menu_entitlements"
+    plutil -insert \
+        'com\.apple\.security\.temporary-exception\.files\.home-relative-path\.read-only' \
+        -json "[\"/$folder/\"]" "$menu_entitlements"
+    "${sign[@]}" --entitlements "$menu_entitlements" \
+        "$app/Contents/PlugIns/DriveCraftMenu.appex"
+    # All files in Finder. finder.rs offers the function only with the key.
+    macos/FinderExtension/build.sh "$arch" "$app/Contents/PlugIns" "$bundle_id" "$folder" \
+        "${plain_version:-0.0.0}"
+    plutil -insert DriveCraftFinderFolder -string "$folder" "$app/Contents/Info.plist"
+    entitlements="$stage/finder.entitlements"
+    plutil -create xml1 "$entitlements"
+    plutil -insert 'com\.apple\.security\.app-sandbox' -bool true "$entitlements"
+    plutil -insert 'com\.apple\.security\.network\.client' -bool true "$entitlements"
+    plutil -insert \
+        'com\.apple\.security\.temporary-exception\.files\.home-relative-path\.read-write' \
+        -json "[\"/$folder/\"]" "$entitlements"
+    "${sign[@]}" --entitlements "$entitlements" "$app/Contents/PlugIns/DriveCraftFinder.appex"
+    # The window "Share" of Finder. It only reads the port of the engine.
+    macos/FinderShare/build.sh "$arch" "$app/Contents/PlugIns" "$bundle_id" "$folder" \
+        "${plain_version:-0.0.0}"
+    share_entitlements="$stage/share.entitlements"
+    plutil -create xml1 "$share_entitlements"
+    plutil -insert 'com\.apple\.security\.app-sandbox' -bool true "$share_entitlements"
+    plutil -insert 'com\.apple\.security\.network\.client' -bool true "$share_entitlements"
+    plutil -insert \
+        'com\.apple\.security\.temporary-exception\.files\.home-relative-path\.read-only' \
+        -json "[\"/$folder/\"]" "$share_entitlements"
+    "${sign[@]}" --entitlements "$share_entitlements" \
+        "$app/Contents/PlugIns/DriveCraftShare.appex"
     "${sign[@]}" "$app"
     codesign --verify --deep --strict "$app"
     ditto -c -k --norsrc --noextattr --keepParent "$app" "dist/$package.zip"

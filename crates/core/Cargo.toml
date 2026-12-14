@@ -21,7 +21,7 @@ getrandom = "0.4"
 # Sign out with "Move the folder to the Trash" (engine.rs, move_to_trash).
 trash = "5.4"
 # The time of the sign-in errors in the log (engine.rs, log_config_error).
-jiff = "1"
+jiff = { version = "1", features = ["serde"] }
 # The UI text in the language of the user: lookup, CLDR plurals, the system
 # language, and language names (i18n.rs). The Craft apps use the same crate.
 # Its CLDR data fits ICU4X 2.3, so it keeps the icu_* crates at 2.3 (`~2.3`),
@@ -46,3 +46,7 @@ cap-primitives = "4"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.101"
+
+# The item database of the on-demand files in Finder (ondemand/store.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }

@@ -25,6 +25,7 @@
 	Activity	Aktivitet
 	Add account	Legg til konto
 	Add the scope https://www.googleapis.com/auth/drive, and save.	Legg til omfanget https://www.googleapis.com/auth/drive, og lagre.
+	All files in Finder (preview)	Alle filer i Finder (forhåndsversjon)
 	An open source client for OneDrive, Dropbox, Box, and more.\nSign in to your first account to start.	En klient med åpen kildekode for OneDrive, Dropbox, Box og flere.\nLogg på den første kontoen din for å starte.
 	Answer	Svar
 	Answer the question	Svar på spørsmålet
@@ -75,7 +76,6 @@
 	The client ID or the client secret is not valid.	Klient-ID-en eller klienthemmeligheten er ikke gyldig.
 	The server does not accept the key of this computer. The sync of this account waits until you sign in again.	Serveren godtar ikke nøkkelen til denne datamaskinen. Synkroniseringen av denne kontoen venter til du logger på igjen.
 	The server of "{name}" does not accept the key of this computer. Sign in again to continue the sync.	Serveren til "{name}" godtar ikke nøkkelen til denne datamaskinen. Logg på igjen for å fortsette synkroniseringen.
-	The sync starts after the sync that runs now.	Synkroniseringen starter etter synkroniseringen som kjører nå.
 	This API key is of the pixeldrain user "{user}", not of "{old}". Sign in again with a key of "{old}". To sync the files of "{user}", add a new account.	Denne API-nøkkelen tilhører pixeldrain-brukeren "{user}", ikke "{old}". Logg på igjen med en nøkkel for "{old}". Legg til en ny konto for å synkronisere filene til "{user}".
 	This value is not valid.	Denne verdien er ikke gyldig.
 	To use a different Google app, type its client ID and client secret. To keep your Google app, leave both fields empty.	Skriv inn klient-ID-en og klienthemmeligheten for å bruke en annen Google-app. La begge feltene være tomme for å beholde Google-appen din.
@@ -212,7 +212,6 @@
 	no connection to the Nextcloud server	ingen tilkobling til Nextcloud-serveren
 	no connection to the server. Check the server address	ingen tilkobling til serveren. Kontroller serveradressen
 	no connection to {server}	ingen tilkobling til {server}
-	no sync runs	ingen synkronisering kjører
 	Not now	Ikke nå
 	Nothing yet.	Ingenting ennå.
 	Once a day, DriveCraft asks GitHub for a new version. It sends no data about you. Homebrew, Scoop, Flatpak, and the AUR update DriveCraft themselves.	Én gang om dagen spør DriveCraft GitHub om en ny versjon. Den sender ingen data om deg. Homebrew, Scoop, Flatpak og AUR oppdaterer DriveCraft selv.
@@ -248,6 +247,7 @@
 	Select your cloud	Velg skytjenesten din
 	Server address	Serveradresse
 	Settings	Innstillinger
+	Show all files in Finder	Vis alle filer i Finder
 	Sign in	Logg på
 	Sign in again	Logg på igjen
 	Sign in again. The sync waits.	Logg på igjen. Synkroniseringen venter.
@@ -311,6 +311,7 @@
 	This account has no folders.	Denne kontoen har ingen mapper.
 	This account syncs now. Wait until the sync is complete.	Denne kontoen synkroniserer nå. Vent til synkroniseringen er ferdig.
 	This computer has priority	Denne datamaskinen bestemmer
+	To see your files, open Finder, select DriveCraft in the sidebar, and click Enable.	For å se filene dine åpner du Finder, velger DriveCraft i sidepanelet og klikker på Aktiver.
 	this Infomaniak account has no kDrive	denne Infomaniak-kontoen har ingen kDrive
 	Turn off the folders that you want only online. Nothing downloads until you start the first sync.	Slå av mappene som du bare vil ha på nett. Ingenting lastes ned før du starter den første synkroniseringen.
 	Two-factor code (only if your account uses it)	Tofaktorkode (bare hvis kontoen din bruker det)
@@ -345,6 +346,8 @@
 	Your accounts on this computer.	Kontoene dine på denne datamaskinen.
 	Your OneDrive	Ditt OneDrive
 	Your {provider} account has more than one drive. Choose the drive that syncs with this computer. To sync one more drive, add the account again.	{provider}-kontoen din har mer enn én disk. Velg hvilken disk som skal synkroniseres med denne datamaskinen. Legg til kontoen på nytt for å synkronisere enda en disk.
+	cannot show your files in Finder	kan ikke vise filene dine i Finder
+	macOS could not change the location in Finder: {error}	macOS kunne ikke endre plasseringen i Finder: {error}
 	this access key has no permission to read the bucket	denne tilgangsnøkkelen har ikke tillatelse til å lese bucketen
 	{action} · in {folder}	{action} · i {folder}
 	{action} · in the root	{action} · i rotmappen
@@ -385,3 +388,46 @@ unit	{n} GB	{n} GB
 unit	{n} KB	{n} KB
 unit	{n} MB	{n} MB
 unit	{n} TB	{n} TB
+	Performance	Ytelse
+	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.
+	Transfers	Overføringer
+	Files moved in parallel.	Filer flyttes parallelt.
+	Checkers	Kontrollører
+	Files compared in parallel while listing.	Filer sammenlignes parallelt under visning.
+	Retries	Nye forsøk
+	Times a whole transfer is retried before giving up.	Hvor mange ganger en hel overføring prøves på nytt før den gir opp.
+	Low-level retries	Forsøk på lavt nivå
+	Retries of a single read, write, or HTTP call.	Forsøk av et enkelt lese-, skrive- eller HTTP-kall.
+	Multithread streams	Flertrådede strømmer
+	Parallel connections to download one large file (OneDrive only).	Parallel connections to download one large file (OneDrive only).
+	A change applies at once, also to the sync that runs. It applies to all accounts.	En endring gjelder med en gang, også for synkroniseringen som pågår. Den gjelder for alle kontoer.
+	Cannot change the speed limit	Kan ikke endre fartsgrensen
+	Download failed	Nedlastingen mislyktes
+	DriveCraft did not sign out of "{name}", because the last sync stopped. The account and its folder stay.	DriveCraft logget ikke av "{name}", fordi den siste synkroniseringen stoppet. Kontoen og mappen blir værende.
+	DriveCraft did not sync a file yet.	DriveCraft har ikke synkronisert noen fil ennå.
+	DriveCraft does not sync until you resume it, or until its next start.	DriveCraft synkroniserer ikke før du fortsetter, eller før DriveCraft starter på nytt.
+	KB/s	KB/s
+	Limit the download speed	Begrens nedlastingshastigheten
+	Limit the upload speed	Begrens opplastingshastigheten
+	Limits	Grenser
+	More	Mer
+	Not synced	Ikke synkronisert
+	Pause	Pause
+	Resume	Fortsett
+	Running	Kjører
+	Sign in to start	Logg på for å starte
+	Sign in to your cloud storage to sync its files with this computer.	Logg på skylagringen din for å synkronisere filene med denne datamaskinen.
+	Stop	Stopp
+	Stopping the sync…	Stopper synkroniseringen…
+	The last sync, and all syncs since DriveCraft started.	Den siste synkroniseringen og alle synkroniseringer siden DriveCraft startet.
+	The sync is paused	Synkroniseringen er satt på pause
+	The sync is paused. It continues when you resume it.	Synkroniseringen er satt på pause. Den fortsetter når du gjenopptar den.
+	The sync of {name}	Synkroniseringen av {name}
+	Upload	Opplasting
+	Upload failed	Opplastingen mislyktes
+	Waiting	Venter
+	You stopped the sync. The next sync continues it.	Du stoppet synkroniseringen. Den neste synkroniseringen fortsetter den.
+	{action}: {error}	{action}: {error}
+	{size} · {total} in total	{size} · {total} totalt
+	{size}/s	{size}/s
+@plural	{n} file waits|{n} files wait	{n} fil venter|{n} filer venter

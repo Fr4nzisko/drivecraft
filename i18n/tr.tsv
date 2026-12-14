@@ -25,6 +25,7 @@
 	Activity	Etkinlik
 	Add account	Hesap ekle
 	Add the scope https://www.googleapis.com/auth/drive, and save.	https://www.googleapis.com/auth/drive kapsamını ekleyin ve kaydedin.
+	All files in Finder (preview)	Finder’da tüm dosyalar (önizleme)
 	An open source client for OneDrive, Dropbox, Box, and more.\nSign in to your first account to start.	OneDrive, Dropbox, Box ve diğerleri için açık kaynaklı bir istemci.\nBaşlamak için ilk hesabınızda oturum açın.
 	Answer	Yanıt
 	Answer the question	Soruyu yanıtlayın
@@ -75,7 +76,6 @@
 	The client ID or the client secret is not valid.	İstemci kimliği veya istemci gizli anahtarı geçerli değil.
 	The server does not accept the key of this computer. The sync of this account waits until you sign in again.	Sunucu bu bilgisayarın anahtarını kabul etmiyor. Bu hesabın eşitlemesi, yeniden oturum açana kadar bekler.
 	The server of "{name}" does not accept the key of this computer. Sign in again to continue the sync.	"{name}" hesabının sunucusu bu bilgisayarın anahtarını kabul etmiyor. Eşitlemeye devam etmek için yeniden oturum açın.
-	The sync starts after the sync that runs now.	Eşitleme, şu anki eşitleme bittikten sonra başlar.
 	This API key is of the pixeldrain user "{user}", not of "{old}". Sign in again with a key of "{old}". To sync the files of "{user}", add a new account.	Bu API anahtarı "{old}" kullanıcısının değil, "{user}" pixeldrain kullanıcısının. "{old}" kullanıcısının bir anahtarıyla yeniden oturum açın. "{user}" kullanıcısının dosyalarını eşitlemek için yeni bir hesap ekleyin.
 	This value is not valid.	Bu değer geçerli değil.
 	To use a different Google app, type its client ID and client secret. To keep your Google app, leave both fields empty.	Başka bir Google uygulaması kullanmak için onun istemci kimliğini ve istemci gizli anahtarını yazın. Google uygulamanızı korumak için iki alanı da boş bırakın.
@@ -212,7 +212,6 @@
 	no connection to the Nextcloud server	Nextcloud sunucusu ile bağlantı yok
 	no connection to the server. Check the server address	sunucuyla bağlantı yok. Sunucu adresini kontrol edin
 	no connection to {server}	{server} ile bağlantı yok
-	no sync runs	çalışan eşitleme yok
 	Not now	Şimdi değil
 	Nothing yet.	Henüz bir şey yok.
 	Once a day, DriveCraft asks GitHub for a new version. It sends no data about you. Homebrew, Scoop, Flatpak, and the AUR update DriveCraft themselves.	DriveCraft, günde bir kez GitHub'a yeni bir sürüm olup olmadığını sorar. Sizinle ilgili hiçbir veri göndermez. Homebrew, Scoop, Flatpak ve AUR, DriveCraft'ı kendileri günceller.
@@ -248,6 +247,7 @@
 	Select your cloud	Bulutunuzu seçin
 	Server address	Sunucu adresi
 	Settings	Ayarlar
+	Show all files in Finder	Tüm dosyaları Finder’da göster
 	Sign in	Oturum aç
 	Sign in again	Yeniden oturum aç
 	Sign in again. The sync waits.	Yeniden oturum açın. Eşitleme bekliyor.
@@ -311,6 +311,7 @@
 	This account has no folders.	Bu hesapta klasör yok.
 	This account syncs now. Wait until the sync is complete.	Bu hesap şu anda eşitleniyor. Eşitleme tamamlanana kadar bekleyin.
 	This computer has priority	Bu bilgisayar önceliklidir
+	To see your files, open Finder, select DriveCraft in the sidebar, and click Enable.	Dosyalarınızı görmek için Finder’ı açın, kenar çubuğunda DriveCraft’ı seçin ve Etkinleştir’e tıklayın.
 	this Infomaniak account has no kDrive	bu Infomaniak hesabında kDrive yok
 	Turn off the folders that you want only online. Nothing downloads until you start the first sync.	Yalnızca çevrimiçi olmasını istediğiniz klasörleri kapatın. İlk eşitlemeyi başlatana kadar hiçbir şey indirilmez.
 	Two-factor code (only if your account uses it)	İki aşamalı doğrulama kodu (yalnızca hesabınız kullanıyorsa)
@@ -345,6 +346,8 @@
 	Your accounts on this computer.	Bu bilgisayardaki hesaplarınız.
 	Your OneDrive	OneDrive'ınız
 	Your {provider} account has more than one drive. Choose the drive that syncs with this computer. To sync one more drive, add the account again.	{provider} hesabınızda birden fazla sürücü var. Bu bilgisayarla eşitlenecek sürücüyü seçin. Bir sürücü daha eşitlemek için hesabı yeniden ekleyin.
+	cannot show your files in Finder	dosyalarınız Finder’da gösterilemiyor
+	macOS could not change the location in Finder: {error}	macOS, Finder’daki konumu değiştiremedi: {error}
 	this access key has no permission to read the bucket	bu erişim anahtarının bucket'ı okuma izni yok
 	{action} · in {folder}	{action} · {folder} klasöründe
 	{action} · in the root	{action} · kök klasörde
@@ -385,3 +388,46 @@ unit	{n} GB	{n} GB
 unit	{n} KB	{n} KB
 unit	{n} MB	{n} MB
 unit	{n} TB	{n} TB
+	Performance	Performans
+	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.
+	Transfers	Aktarımlar
+	Files moved in parallel.	Dosyalar paralel taşınır.
+	Checkers	Denetleyiciler
+	Files compared in parallel while listing.	Dosyalar listelenirken paralel karşılaştırılır.
+	Retries	Yeniden denemeler
+	Times a whole transfer is retried before giving up.	Vazgeçmeden önce tüm aktarımın kaç kez yeniden deneneceği.
+	Low-level retries	Düşük seviyeli denemeler
+	Retries of a single read, write, or HTTP call.	Tek bir okuma, yazma veya HTTP çağrısının denemeleri.
+	Multithread streams	Çok iş parçacıklı akışlar
+	Parallel connections to download one large file (OneDrive only).	Parallel connections to download one large file (OneDrive only).
+	A change applies at once, also to the sync that runs. It applies to all accounts.	Değişiklik, süren eşitleme için de hemen geçerli olur. Tüm hesaplar için geçerlidir.
+	Cannot change the speed limit	Hız sınırı değiştirilemiyor
+	Download failed	İndirme başarısız oldu
+	DriveCraft did not sign out of "{name}", because the last sync stopped. The account and its folder stay.	Son eşitleme durduğu için DriveCraft "{name}" hesabında oturumu kapatmadı. Hesap ve klasörü kalır.
+	DriveCraft did not sync a file yet.	DriveCraft henüz bir dosya eşitlemedi.
+	DriveCraft does not sync until you resume it, or until its next start.	DriveCraft, siz sürdürene veya yeniden başlayana kadar eşitleme yapmaz.
+	KB/s	KB/sn
+	Limit the download speed	İndirme hızını sınırla
+	Limit the upload speed	Karşıya yükleme hızını sınırla
+	Limits	Sınırlar
+	More	Diğer
+	Not synced	Eşitlenmedi
+	Pause	Duraklat
+	Resume	Sürdür
+	Running	Çalışıyor
+	Sign in to start	Başlamak için oturum açın
+	Sign in to your cloud storage to sync its files with this computer.	Dosyalarını bu bilgisayarla eşitlemek için bulut depolama alanınızda oturum açın.
+	Stop	Durdur
+	Stopping the sync…	Eşitleme durduruluyor…
+	The last sync, and all syncs since DriveCraft started.	Son eşitleme ve DriveCraft başladığından beri yapılan tüm eşitlemeler.
+	The sync is paused	Eşitleme duraklatıldı
+	The sync is paused. It continues when you resume it.	Eşitleme duraklatıldı. Sürdürdüğünüzde devam eder.
+	The sync of {name}	{name} hesabının eşitlemesi
+	Upload	Karşıya yükleme
+	Upload failed	Karşıya yükleme başarısız oldu
+	Waiting	Bekliyor
+	You stopped the sync. The next sync continues it.	Eşitlemeyi durdurdunuz. Sonraki eşitleme kaldığı yerden devam eder.
+	{action}: {error}	{action}: {error}
+	{size} · {total} in total	{size} · toplam {total}
+	{size}/s	{size}/sn
+@plural	{n} file waits|{n} files wait	{n} dosya bekliyor|{n} dosya bekliyor

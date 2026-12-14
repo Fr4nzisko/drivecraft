@@ -1,14 +1,14 @@
 //! Renders the bundled SVG art (app icon, tray icons) to RGBA pixels.
 
 pub const APP_ICON: &str = include_str!("../assets/app-icon.svg");
-// The icons of the tray (tray.rs).
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+// The icons of the tray (tray.rs). macOS has the cloud with a badge.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub const TRAY_IDLE: &str = include_str!("../assets/icons/cloud.svg");
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub const TRAY_SYNCING: &str = include_str!("../assets/icons/cloud-sync.svg");
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub const TRAY_ERROR: &str = include_str!("../assets/icons/cloud-alert.svg");
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub const TRAY_DONE: &str = include_str!("../assets/icons/cloud-check.svg");
 
 /// Straight (not premultiplied) RGBA pixels of a square image.
@@ -44,9 +44,31 @@ fn pixmap(svg: &str, size: u32) -> resvg::tiny_skia::Pixmap {
 }
 
 /// A Lucide icon in one color. Lucide icons draw with `currentColor`.
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn lucide(svg: &str, color: &str) -> String {
     svg.replace("currentColor", color)
+}
+
+/// The cloud of the macOS menu bar with a badge for the state. `glyph` is the
+/// path of the white sign in the badge, around its center (0 0). The gap around the badge keeps it
+/// clear of the cloud.
+#[cfg(target_os = "macos")]
+pub fn cloud_with_badge(cloud: &str, badge: &str, glyph: &str) -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+    <rect width="24" height="24" fill="#fff"/><circle cx="18.2" cy="17.2" r="6.6" fill="#000"/>
+  </mask>
+  <g mask="url(#gap)"><path d="M17.5 18H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" stroke="{cloud}" stroke-width="2"/></g>
+  <circle cx="18.2" cy="17.2" r="5.3" fill="{badge}"/>
+  <path d="{glyph}" stroke="#fff" stroke-width="1.7" transform="translate(18.2 17.2) scale(.92)"/>
+</svg>"##
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub fn png(svg: &str, size: u32) -> Vec<u8> {
+    pixmap(svg, size).encode_png().expect("a PNG in memory")
 }
 
 #[cfg(test)]

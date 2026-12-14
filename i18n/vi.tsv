@@ -25,6 +25,7 @@
 	Activity	Hoạt động
 	Add account	Thêm tài khoản
 	Add the scope https://www.googleapis.com/auth/drive, and save.	Thêm phạm vi https://www.googleapis.com/auth/drive, rồi lưu.
+	All files in Finder (preview)	Tất cả tệp trong Finder (bản xem trước)
 	An open source client for OneDrive, Dropbox, Box, and more.\nSign in to your first account to start.	Ứng dụng mã nguồn mở cho OneDrive, Dropbox, Box và nhiều dịch vụ khác.\nĐăng nhập vào tài khoản đầu tiên của bạn để bắt đầu.
 	Answer	Trả lời
 	Answer the question	Trả lời câu hỏi
@@ -75,7 +76,6 @@
 	The client ID or the client secret is not valid.	ID ứng dụng khách hoặc mã bí mật ứng dụng khách không hợp lệ.
 	The server does not accept the key of this computer. The sync of this account waits until you sign in again.	Máy chủ không chấp nhận khóa của máy tính này. Việc đồng bộ tài khoản này sẽ chờ cho đến khi bạn đăng nhập lại.
 	The server of "{name}" does not accept the key of this computer. Sign in again to continue the sync.	Máy chủ của "{name}" không chấp nhận khóa của máy tính này. Đăng nhập lại để tiếp tục đồng bộ.
-	The sync starts after the sync that runs now.	Lần đồng bộ bắt đầu sau lần đồng bộ đang chạy.
 	This API key is of the pixeldrain user "{user}", not of "{old}". Sign in again with a key of "{old}". To sync the files of "{user}", add a new account.	Khóa API này thuộc người dùng pixeldrain "{user}", không phải "{old}". Đăng nhập lại bằng một khóa của "{old}". Để đồng bộ các tệp của "{user}", hãy thêm một tài khoản mới.
 	This value is not valid.	Giá trị này không hợp lệ.
 	To use a different Google app, type its client ID and client secret. To keep your Google app, leave both fields empty.	Để dùng một ứng dụng Google khác, hãy nhập ID ứng dụng khách và mã bí mật ứng dụng khách của ứng dụng đó. Để giữ ứng dụng Google của bạn, hãy để trống cả hai trường.
@@ -212,7 +212,6 @@
 	no connection to the Nextcloud server	không có kết nối tới máy chủ Nextcloud
 	no connection to the server. Check the server address	không có kết nối tới máy chủ. Kiểm tra địa chỉ máy chủ
 	no connection to {server}	không có kết nối tới {server}
-	no sync runs	không có lần đồng bộ nào đang chạy
 	Not now	Để sau
 	Nothing yet.	Chưa có gì.
 	Once a day, DriveCraft asks GitHub for a new version. It sends no data about you. Homebrew, Scoop, Flatpak, and the AUR update DriveCraft themselves.	Mỗi ngày một lần, DriveCraft hỏi GitHub về phiên bản mới. DriveCraft không gửi dữ liệu nào về bạn. Homebrew, Scoop, Flatpak và AUR tự cập nhật DriveCraft.
@@ -248,6 +247,7 @@
 	Select your cloud	Chọn đám mây của bạn
 	Server address	Địa chỉ máy chủ
 	Settings	Cài đặt
+	Show all files in Finder	Hiển thị tất cả tệp trong Finder
 	Sign in	Đăng nhập
 	Sign in again	Đăng nhập lại
 	Sign in again. The sync waits.	Đăng nhập lại. Quá trình đồng bộ đang chờ.
@@ -311,6 +311,7 @@
 	This account has no folders.	Tài khoản này không có thư mục.
 	This account syncs now. Wait until the sync is complete.	Tài khoản này đang đồng bộ. Chờ đến khi quá trình đồng bộ hoàn tất.
 	This computer has priority	Máy tính này được ưu tiên
+	To see your files, open Finder, select DriveCraft in the sidebar, and click Enable.	Để xem các tệp của bạn, hãy mở Finder, chọn DriveCraft trên thanh bên và bấm Bật.
 	this Infomaniak account has no kDrive	tài khoản Infomaniak này không có kDrive
 	Turn off the folders that you want only online. Nothing downloads until you start the first sync.	Tắt các thư mục mà bạn chỉ muốn giữ trực tuyến. Không có gì tải xuống cho đến khi bạn bắt đầu lần đồng bộ đầu tiên.
 	Two-factor code (only if your account uses it)	Mã hai yếu tố (chỉ khi tài khoản của bạn dùng mã này)
@@ -345,6 +346,8 @@
 	Your accounts on this computer.	Các tài khoản của bạn trên máy tính này.
 	Your OneDrive	OneDrive của bạn
 	Your {provider} account has more than one drive. Choose the drive that syncs with this computer. To sync one more drive, add the account again.	Tài khoản {provider} của bạn có nhiều hơn một ổ đĩa. Chọn ổ đĩa đồng bộ với máy tính này. Để đồng bộ thêm một ổ đĩa, hãy thêm lại tài khoản.
+	cannot show your files in Finder	không thể hiển thị các tệp của bạn trong Finder
+	macOS could not change the location in Finder: {error}	macOS không thể thay đổi vị trí trong Finder: {error}
 	this access key has no permission to read the bucket	khóa truy cập này không có quyền đọc bucket
 	{action} · in {folder}	{action} · trong {folder}
 	{action} · in the root	{action} · trong thư mục gốc
@@ -385,3 +388,46 @@ unit	{n} GB	{n} GB
 unit	{n} KB	{n} KB
 unit	{n} MB	{n} MB
 unit	{n} TB	{n} TB
+	Performance	Hiệu năng
+	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.
+	Transfers	Chuyển tệp
+	Files moved in parallel.	Tệp được di chuyển song song.
+	Checkers	Trình kiểm tra
+	Files compared in parallel while listing.	Tệp được so sánh song song trong khi liệt kê.
+	Retries	Lần thử lại
+	Times a whole transfer is retried before giving up.	Số lần thử lại toàn bộ quá trình chuyển trước khi bỏ cuộc.
+	Low-level retries	Lần thử lại cấp thấp
+	Retries of a single read, write, or HTTP call.	Lần thử lại của một lệnh đọc, ghi hoặc HTTP.
+	Multithread streams	Luồng đa luồng
+	Parallel connections to download one large file (OneDrive only).	Parallel connections to download one large file (OneDrive only).
+	A change applies at once, also to the sync that runs. It applies to all accounts.	Thay đổi có hiệu lực ngay, kể cả với lần đồng bộ đang chạy. Thay đổi áp dụng cho mọi tài khoản.
+	Cannot change the speed limit	Không thể thay đổi giới hạn tốc độ
+	Download failed	Tải xuống không thành công
+	DriveCraft did not sign out of "{name}", because the last sync stopped. The account and its folder stay.	DriveCraft chưa đăng xuất khỏi "{name}", vì lần đồng bộ cuối đã dừng. Tài khoản và thư mục của tài khoản vẫn còn.
+	DriveCraft did not sync a file yet.	DriveCraft chưa đồng bộ tệp nào.
+	DriveCraft does not sync until you resume it, or until its next start.	DriveCraft không đồng bộ cho đến khi bạn tiếp tục, hoặc cho đến lần khởi động sau.
+	KB/s	KB/s
+	Limit the download speed	Giới hạn tốc độ tải xuống
+	Limit the upload speed	Giới hạn tốc độ tải lên
+	Limits	Giới hạn
+	More	Thêm
+	Not synced	Chưa đồng bộ
+	Pause	Tạm dừng
+	Resume	Tiếp tục
+	Running	Đang chạy
+	Sign in to start	Đăng nhập để bắt đầu
+	Sign in to your cloud storage to sync its files with this computer.	Đăng nhập vào bộ nhớ đám mây của bạn để đồng bộ tệp với máy tính này.
+	Stop	Dừng
+	Stopping the sync…	Đang dừng đồng bộ…
+	The last sync, and all syncs since DriveCraft started.	Lần đồng bộ cuối và mọi lần đồng bộ từ khi DriveCraft khởi động.
+	The sync is paused	Đồng bộ đang tạm dừng
+	The sync is paused. It continues when you resume it.	Đồng bộ đang tạm dừng. Đồng bộ tiếp tục khi bạn chọn tiếp tục.
+	The sync of {name}	Đồng bộ {name}
+	Upload	Tải lên
+	Upload failed	Tải lên không thành công
+	Waiting	Đang chờ
+	You stopped the sync. The next sync continues it.	Bạn đã dừng đồng bộ. Lần đồng bộ tiếp theo sẽ tiếp tục.
+	{action}: {error}	{action}: {error}
+	{size} · {total} in total	{size} · tổng cộng {total}
+	{size}/s	{size}/giây
+@plural	{n} file waits|{n} files wait	{n} tệp đang chờ

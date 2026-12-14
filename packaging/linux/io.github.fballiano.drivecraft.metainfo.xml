@@ -87,6 +87,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.24.0" date="2026-12-13">
+      <description>
+        <ul>
+          <li>Files on demand for OneDrive on macOS 13 and later (preview): Finder shows all files, and macOS downloads a file only when you open it.</li>
+          <li>New pages for OneDrive accounts: Home, My files, Shared, Recycle bin, People, and Photos.</li>
+          <li>New items in the Finder context menu: Always Keep on This Device, Free Up Space, Share Link, View Online, and Get Local Path.</li>
+          <li>The Storage page shows the space of each account, and can analyze the disk when you ask for it.</li>
+          <li>A switch for each file in the root of an account.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.23.0" date="2026-12-08">
       <description>
         <ul>

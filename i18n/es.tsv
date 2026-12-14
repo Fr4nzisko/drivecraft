@@ -25,6 +25,7 @@
 	Activity	Actividad
 	Add account	Añadir cuenta
 	Add the scope https://www.googleapis.com/auth/drive, and save.	Añada el alcance https://www.googleapis.com/auth/drive y guarde.
+	All files in Finder (preview)	Todos los archivos en Finder (versión preliminar)
 	An open source client for OneDrive, Dropbox, Box, and more.\nSign in to your first account to start.	Un cliente de código abierto para OneDrive, Dropbox, Box y más.\nInicia sesión en tu primera cuenta para empezar.
 	Answer	Respuesta
 	Answer the question	Responde la pregunta
@@ -75,7 +76,6 @@
 	The client ID or the client secret is not valid.	El ID de cliente o el secreto de cliente no es válido.
 	The server does not accept the key of this computer. The sync of this account waits until you sign in again.	El servidor no acepta la clave de este equipo. La sincronización de esta cuenta espera hasta que vuelvas a iniciar sesión.
 	The server of "{name}" does not accept the key of this computer. Sign in again to continue the sync.	El servidor de "{name}" no acepta la clave de este equipo. Vuelve a iniciar sesión para continuar la sincronización.
-	The sync starts after the sync that runs now.	La sincronización empieza después de la sincronización en curso.
 	This API key is of the pixeldrain user "{user}", not of "{old}". Sign in again with a key of "{old}". To sync the files of "{user}", add a new account.	Esta clave de API es del usuario de pixeldrain "{user}", no de "{old}". Vuelve a iniciar sesión con una clave de "{old}". Para sincronizar los archivos de "{user}", añade una cuenta nueva.
 	This value is not valid.	Este valor no es válido.
 	To use a different Google app, type its client ID and client secret. To keep your Google app, leave both fields empty.	Para usar otra app de Google, escriba su ID de cliente y su secreto de cliente. Para mantener su app de Google, deje los dos campos vacíos.
@@ -115,6 +115,7 @@
 	Change…	Cambiar…
 	Check for updates	Buscar actualizaciones
 	Checking for changes…	Buscando cambios…
+	Waiting for {provider}. It can limit the requests for some minutes.	Esperando a {provider}. Puede limitar las solicitudes durante unos minutos.
 	Choose a drive	Elige una unidad
 	Choose folders	Elegir carpetas
 	Choose the folders for this computer	Elige las carpetas para este equipo
@@ -180,6 +181,7 @@
 	Email	Correo electrónico
 	Files	Archivos
 	File Explorer	Explorador de archivos
+	Finder shows every file of this account without a download. macOS downloads a file when you open it, and DriveCraft uploads your changes. DriveCraft must run.	Finder muestra todos los archivos de esta cuenta sin descargarlos. macOS descarga un archivo cuando lo abres, y DriveCraft sube tus cambios. DriveCraft debe estar en ejecución.
 	Finish the sign-in in your browser…	Termina el inicio de sesión en tu navegador…
 	Finish the sign-in that runs now first.	Primero termina el inicio de sesión en curso.
 	Folder on this computer	Carpeta en este equipo
@@ -212,7 +214,6 @@
 	no connection to the Nextcloud server	sin conexión con el servidor de Nextcloud
 	no connection to the server. Check the server address	no hay conexión con el servidor. Compruebe la dirección del servidor
 	no connection to {server}	sin conexión con {server}
-	no sync runs	no hay ninguna sincronización en curso
 	Not now	Ahora no
 	Nothing yet.	Nada todavía.
 	Once a day, DriveCraft asks GitHub for a new version. It sends no data about you. Homebrew, Scoop, Flatpak, and the AUR update DriveCraft themselves.	Una vez al día, DriveCraft pregunta a GitHub si hay una versión nueva. No envía ningún dato sobre ti. Homebrew, Scoop, Flatpak y AUR actualizan DriveCraft por su cuenta.
@@ -248,6 +249,7 @@
 	Select your cloud	Selecciona tu nube
 	Server address	Dirección del servidor
 	Settings	Configuración
+	Show all files in Finder	Mostrar todos los archivos en Finder
 	Sign in	Iniciar sesión
 	Sign in again	Volver a iniciar sesión
 	Sign in again. The sync waits.	Vuelve a iniciar sesión. La sincronización espera.
@@ -311,6 +313,7 @@
 	This account has no folders.	Esta cuenta no tiene carpetas.
 	This account syncs now. Wait until the sync is complete.	Esta cuenta se está sincronizando. Espera a que termine la sincronización.
 	This computer has priority	Este equipo tiene prioridad
+	To see your files, open Finder, select DriveCraft in the sidebar, and click Enable.	Para ver tus archivos, abre Finder, selecciona DriveCraft en la barra lateral y haz clic en Activar.
 	this Infomaniak account has no kDrive	esta cuenta de Infomaniak no tiene kDrive
 	Turn off the folders that you want only online. Nothing downloads until you start the first sync.	Desactiva las carpetas que quieres solo en línea. No se descarga nada hasta que inicies la primera sincronización.
 	Two-factor code (only if your account uses it)	Código de dos factores (solo si tu cuenta lo usa)
@@ -345,6 +348,14 @@
 	Your accounts on this computer.	Tus cuentas en este equipo.
 	Your OneDrive	Tu OneDrive
 	Your {provider} account has more than one drive. Choose the drive that syncs with this computer. To sync one more drive, add the account again.	Tu cuenta de {provider} tiene más de una unidad. Elige la unidad que se sincroniza con este equipo. Para sincronizar otra unidad, añade la cuenta de nuevo.
+	cannot show your files in Finder	no se pueden mostrar tus archivos en Finder
+	macOS could not free the space: {error}	macOS no pudo liberar el espacio: {error}
+	Select where the content of each folder is. Finder always shows all folders. You can also right-click a file or a folder in Finder.	Selecciona dónde está el contenido de cada carpeta. Finder muestra siempre todas las carpetas. También puedes hacer clic derecho en un archivo o una carpeta en Finder.
+	Selective Sync	Sincronización selectiva
+	Online only	Solo en línea
+	On demand	A petición
+	Always keep	Mantener siempre
+	macOS could not change the location in Finder: {error}	macOS no pudo cambiar la ubicación en Finder: {error}
 	this access key has no permission to read the bucket	esta clave de acceso no tiene permiso para leer el bucket
 	{action} · in {folder}	{action} · en {folder}
 	{action} · in the root	{action} · en la raíz
@@ -385,3 +396,311 @@ unit	{n} GB	{n} GB
 unit	{n} KB	{n} KB
 unit	{n} MB	{n} MB
 unit	{n} TB	{n} TB
+	Performance	Rendimiento
+	How rclone moves files. Higher values use more requests and bandwidth. OneDrive limits the requests, so DriveCraft sends them at a steady rate.	Cómo mueve rclone los archivos. Los valores más altos usan más solicitudes y ancho de banda. OneDrive limita las solicitudes, por eso DriveCraft las envía a un ritmo constante.
+	Transfers	Transferencias
+	Files moved in parallel.	Archivos movidos en paralelo.
+	Checkers	Comprobadores
+	Files compared in parallel while listing.	Archivos comparados en paralelo al listar.
+	Retries	Reintentos
+	Times a whole transfer is retried before giving up.	Veces que se reintenta una transferencia completa antes de rendirse.
+	Low-level retries	Reintentos de bajo nivel
+	Retries of a single read, write, or HTTP call.	Reintentos de una sola llamada de lectura, escritura o HTTP.
+	Multithread streams	Flujos multihilo
+	Parallel connections to download one large file (OneDrive only).	Conexiones paralelas para descargar un archivo grande (solo OneDrive).
+	A change applies at once, also to the sync that runs. It applies to all accounts.	El cambio se aplica al momento, también a la sincronización en curso. Se aplica a todas las cuentas.
+	Cannot change the speed limit	No se puede cambiar el límite de velocidad
+	Download failed	La descarga falló
+	DriveCraft did not sign out of "{name}", because the last sync stopped. The account and its folder stay.	DriveCraft no cerró la sesión de "{name}", porque la última sincronización se detuvo. La cuenta y su carpeta se conservan.
+	DriveCraft did not sync a file yet.	DriveCraft aún no ha sincronizado ningún archivo.
+	DriveCraft does not sync until you resume it, or until its next start.	DriveCraft no sincroniza hasta que la reanudes o hasta que vuelva a iniciarse.
+	KB/s	KB/s
+	Limit the download speed	Limitar la velocidad de descarga
+	Limit the upload speed	Limitar la velocidad de subida
+	Limits	Límites
+	More	Más
+	Not synced	No sincronizado
+	Pause	Pausar
+	Resume	Reanudar
+	Running	En curso
+	Sign in to start	Inicia sesión para empezar
+	Sign in to your cloud storage to sync its files with this computer.	Inicia sesión en tu almacenamiento en la nube para sincronizar sus archivos con este equipo.
+	Stop	Detener
+	Stopping the sync…	Deteniendo la sincronización…
+	The last sync, and all syncs since DriveCraft started.	La última sincronización y todas las sincronizaciones desde que se inició DriveCraft.
+	The sync is paused	La sincronización está en pausa
+	The sync is paused. It continues when you resume it.	La sincronización está en pausa. Continúa cuando la reanudes.
+	The sync of {name}	La sincronización de {name}
+	Upload	Subida
+	Upload failed	La subida falló
+	Waiting	En espera
+	You stopped the sync. The next sync continues it.	Detuviste la sincronización. La próxima sincronización la continúa.
+	{action}: {error}	{action}: {error}
+	{size} · {total} in total	{size} · {total} en total
+	{size}/s	{size}/s
+@plural	{n} file waits|{n} files wait	{n} archivo en espera|{n} archivos en espera
+	On demand. The local folder does not sync.	A petición. La carpeta local no se sincroniza.
+	DriveCraft downloads a file only when you open it, or when you ask for it in Finder.	DriveCraft descarga un archivo solo cuando lo abres o cuando lo pides en el Finder.
+	Sync the local folder	Sincronizar la carpeta local
+	Off: DriveCraft downloads only what you ask for in Finder. The files in {folder} stay, but their changes do not sync.	Desactivado: DriveCraft descarga solo lo que pides en el Finder. Los archivos de {folder} se quedan, pero sus cambios no se sincronizan.
+	Files on demand	Archivos a petición
+	Finder shows all your files with a cloud icon. A file downloads only when you open it. The first time, click Enable in Finder. You can edit them there: DriveCraft uploads each change.	El Finder muestra todos tus archivos con un icono de nube. Un archivo se descarga solo cuando lo abres. La primera vez, haz clic en Activar en el Finder. Puedes editarlos allí: DriveCraft sube cada cambio.
+	Some changes were not online yet. They are in {folder}.	Algunos cambios aún no estaban en línea. Están en {folder}.
+	Two versions of a file exist. The version of this Mac is now "{name}".	Existen dos versiones de un archivo. La versión de este Mac ahora se llama "{name}".
+	Folders that sync to {folder}	Carpetas que se sincronizan en {folder}
+	A switch downloads the full folder to this computer. These files are separate from the files on demand.	Un interruptor descarga la carpeta completa en este equipo. Estos archivos son independientes de los archivos a petición.
+	{folder} has old files	{folder} tiene archivos antiguos
+	These files do not sync. Move them to a different place, then click Try again: {folder} then shows all your files on demand.	Estos archivos no se sincronizan. Muévelos a otro lugar y haz clic en Reintentar: {folder} mostrará entonces todos tus archivos a petición.
+	Try again	Reintentar
+	Open folder	Abrir carpeta
+	See your files without a download	Ver tus archivos sin descargarlos
+	A switch below downloads the full folder. With files on demand, Finder shows all your files, and a file downloads only when you open it. The sync of the local folder then stops.	Un interruptor de abajo descarga la carpeta completa. Con los archivos a petición, el Finder muestra todos tus archivos y cada uno se descarga solo cuando lo abres. La sincronización de la carpeta local se detiene.
+	Open in Finder	Abrir en el Finder
+	Use files on demand	Usar archivos a petición
+	Always Keep on This Device	Mantener siempre en este dispositivo
+	Free Up Space	Liberar espacio
+@plural	Checking for changes… {count} item read|Checking for changes… {count} items read	Buscando cambios… {count} elemento leído|Buscando cambios… {count} elementos leídos
+@plural	Syncing {n} account|Syncing {n} accounts	Sincronizando {n} cuenta|Sincronizando {n} cuentas
+	DriveCraft compares these files now. It copies only the files that changed.	DriveCraft compara estos archivos ahora. Solo copia los archivos que cambiaron.
+	Folders that sync in {name}	Carpetas que se sincronizan en {name}
+	Select "Do not sync" for a folder that you do not need on this computer.	Selecciona "No sincronizar" en una carpeta que no necesites en este equipo.
+	Close {name}	Cerrar {name}
+	Open {name}	Abrir {name}
+	No files on this computer yet	Aún no hay archivos en este equipo
+@plural	{count} file · {size}|{count} files · {size}	{count} archivo · {size}|{count} archivos · {size}
+	{size} · comparing now	{size} · comparando ahora
+	Undo	Deshacer
+	Do not sync {folder}	No sincronizar {folder}
+	Stop syncing this folder	Dejar de sincronizar esta carpeta
+	Comparing: {folder}	Comparando: {folder}
+	Show files and folders	Ver archivos y carpetas
+	The folders show here when a sync starts.	Las carpetas aparecen aquí cuando empieza una sincronización.
+	The files stay in {provider}. DriveCraft stops the downloads of "{folder}" now, and removes its copy from this computer.	Los archivos se quedan en {provider}. DriveCraft detiene ahora las descargas de "{folder}" y elimina su copia de este equipo.
+	The folder selection changed. DriveCraft stops the downloads that you do not need.	La selección de carpetas cambió. DriveCraft detiene las descargas que no necesitas.
+	Checking the folders that you switched off…	Comprobando las carpetas que desactivaste…
+	A file in "{folder}" changed on this computer and online. DriveCraft syncs this folder before it removes the copy.	Un archivo de "{folder}" cambió en este equipo y en línea. DriveCraft sincroniza esta carpeta antes de eliminar la copia.
+	Share Link	Compartir enlace
+	View Online	Ver en línea
+	Get Local Path	Obtener ruta local
+	Only OneDrive accounts have this function.	Solo las cuentas de OneDrive tienen esta función.
+	You cannot share the top folder of an account.	No puedes compartir la carpeta principal de una cuenta.
+	"{name}" is not in OneDrive yet. Sync it first.	"{name}" aún no está en OneDrive. Sincronízalo primero.
+	DriveCraft does not sync this item.	DriveCraft no sincroniza este elemento.
+	Link copied	Enlace copiado
+	Anyone with this link can view the item.	Cualquier persona con este enlace puede ver el elemento.
+	People in your organization with this link can view the item.	Las personas de tu organización con este enlace pueden ver el elemento.
+	Only people who have access already can use this link.	Solo las personas que ya tienen acceso pueden usar este enlace.
+	Copy link	Copiar enlace
+	Path on this computer	Ruta en este equipo
+	This is the location of the item on this computer.	Esta es la ubicación del elemento en este equipo.
+	Copy path	Copiar ruta
+	DriveCraft could not do this	DriveCraft no pudo hacer esto
+	Close	Cerrar
+	Shared with me	Compartidos conmigo
+	"{name}" belongs to a different person. Your change stays on this Mac and does not go online. To keep it, copy the file to a different folder.	"{name}" es de otra persona. Tu cambio queda en este Mac y no sube a la nube. Para conservarlo, copia el archivo a otra carpeta.
+	Disk of this computer	Disco de este equipo
+	Reading the disk…	Leyendo el disco…
+	Other files	Otros archivos
+	Manage folders	Administrar carpetas
+	Free up {size}	Liberar {size}
+	In {provider}	En {provider}
+	of {total}	de {total}
+	On this computer	En este equipo
+	Reading the folders…	Leyendo las carpetas…
+	more only online	más solo en línea
+	Local folder that syncs	Carpeta local que se sincroniza
+	Old files that do not sync	Archivos antiguos que no se sincronizan
+	Files that are in no folder	Archivos que no están en ninguna carpeta
+	Does not sync	No se sincroniza
+	Syncs	Se sincroniza
+	Free up space	Liberar espacio
+	DriveCraft frees the space…	DriveCraft está liberando el espacio…
+	cannot free the space	no se puede liberar el espacio
+	{size} on this computer	{size} en este equipo
+	DriveCraft removes the copies on this computer. All files stay in {provider}, and a file downloads again when you open it. Folders with "Always keep" stay.	DriveCraft elimina las copias de este equipo. Todos los archivos siguen en {provider}, y un archivo se descarga de nuevo cuando lo abres. Las carpetas con "Mantener siempre" se quedan.
+	"{folder}" has "Always keep". DriveCraft changes it to "On demand" and removes the copies on this computer. The files stay in {provider}, and a file downloads again when you open it.	"{folder}" tiene "Mantener siempre". DriveCraft la cambia a "A petición" y elimina las copias de este equipo. Los archivos siguen en {provider}, y un archivo se descarga de nuevo cuando lo abres.
+@plural	more than {n} only online|more than {n} only online	más de {n} solo en línea|más de {n} solo en línea
+@plural	{count} file here|{count} files here	{count} archivo aquí|{count} archivos aquí
+@plural	{n} only online|{n} only online	{n} solo en línea|{n} solo en línea
+	"{folder}" stays in {provider}. It downloads again when you open it.	"{folder}" sigue en {provider}. Se descarga de nuevo cuando lo abres.
+	< 1 MB	< 1 MB
+	Analyze again	Analizar de nuevo
+	Analyze disk space	Analizar espacio en disco
+	App data	Datos de la aplicación
+	Applications	Aplicaciones
+	Cache or logs	Caché o registros
+	Caches and logs	Cachés y registros
+	Caches, logs, settings, and the data of apps and of macOS.	Cachés, registros, ajustes y los datos de las aplicaciones y de macOS.
+	Data of DriveCraft	Datos de DriveCraft
+	Data of the Microsoft OneDrive app	Datos de la aplicación Microsoft OneDrive
+	Data of the Microsoft OneDrive app: {size}	Datos de la aplicación Microsoft OneDrive: {size}
+	Databases and settings. macOS counts them in System Data.	Bases de datos y ajustes. macOS los cuenta en Datos del sistema.
+	Deleted files. They use space until you empty the Trash.	Archivos eliminados. Usan espacio hasta que vacías la Papelera.
+	Developer	Desarrollo
+	Documents	Documentos
+	Downloaded files	Archivos descargados
+	Downloads	Descargas
+	DriveCraft cannot read this folder: {error}	DriveCraft no puede leer esta carpeta: {error}
+	DriveCraft reads the names and sizes of the files on this computer. It opens no file, downloads nothing, and sends nothing. macOS can ask if DriveCraft can read some folders, for example Documents or Photos. You can refuse: the size of such a folder is then in System Data.	DriveCraft lee los nombres y los tamaños de los archivos de este equipo. No abre ningún archivo, no descarga nada y no envía nada. macOS puede preguntar si DriveCraft puede leer algunas carpetas, por ejemplo Documentos o Fotos. Puedes negarte: el tamaño de esa carpeta está entonces en Datos del sistema.
+	File size	Tamaño
+	Folders of an earlier OneDrive app. DriveCraft does not sync them.	Carpetas de una aplicación OneDrive anterior. DriveCraft no las sincroniza.
+	Free up the space of {name}	Liberar el espacio de {name}
+	Largest files	Archivos más grandes
+	Last analysis: {time}	Último análisis: {time}
+	Look at the files first. Then empty the Trash in Finder.	Mira primero los archivos. Después vacía la Papelera en el Finder.
+	Memory on the disk (swap)	Memoria en el disco (swap)
+	Modified	Modificado
+	Not identified	Sin identificar
+	Old OneDrive folders	Carpetas antiguas de OneDrive
+	On disk	En disco
+	OneDrive copies: {size}	Copias de OneDrive: {size}
+	OneDrive in System Data	OneDrive en Datos del sistema
+	OneDrive on this computer	OneDrive en este equipo
+	Open System Settings	Abrir Ajustes del Sistema
+	Partly downloaded	Parcial
+	Photos	Fotos
+	Recommendations	Recomendaciones
+	See what uses the space	Mira qué usa el espacio
+	Select	Seleccionar
+	Show {name} in Finder	Mostrar {name} en el Finder
+	Snapshots of Time Machine, and folders that DriveCraft cannot read.	Instantáneas de Time Machine y carpetas que DriveCraft no puede leer.
+	Sort by: {column}	Ordenar por: {column}
+	Status	Estado
+	System Data	Datos del sistema
+	Temporary data. macOS counts it in System Data.	Datos temporales. macOS los cuenta en Datos del sistema.
+	The Desktop and Documents folders, and the files of iCloud Drive.	Las carpetas Escritorio y Documentos, y los archivos de iCloud Drive.
+	The Downloads folder.	La carpeta Descargas.
+	The Pictures folder, with the library of Photos.	La carpeta Imágenes, con la fototeca de Fotos.
+	The apps of this computer.	Las aplicaciones de este equipo.
+	The files of your OneDrive accounts that are on this computer.	Los archivos de tus cuentas de OneDrive que están en este equipo.
+	The files that use most space on the disk.	Los archivos que más espacio usan en el disco.
+	The operating system. You cannot remove it.	El sistema operativo. No lo puedes eliminar.
+	Their size is in System Data. To see what is in them, switch on DriveCraft in Full Disk Access, then analyze again.	Su tamaño está en Datos del sistema. Para ver su contenido, activa DriveCraft en Acceso total al disco y analiza de nuevo.
+	This folder is empty, or its files are only online.	Esta carpeta está vacía, o sus archivos están solo en línea.
+	Trash	Papelera
+	Trash: {size}	Papelera: {size}
+	Used	En uso
+	View	Ver
+	View files	Ver archivos
+	What uses the disk of this computer.	Qué usa el disco de este equipo.
+	Xcode, Homebrew, and the packages of developer tools.	Xcode, Homebrew y los paquetes de las herramientas de desarrollo.
+	You can remove these copies from this computer. The files stay in OneDrive.	Puedes eliminar estas copias de este equipo. Los archivos siguen en OneDrive.
+	You can remove these copies. The files stay in OneDrive.	Puedes eliminar estas copias. Los archivos siguen en OneDrive.
+	Your other folders, for example Movies, Music, and projects.	Tus otras carpetas, por ejemplo Películas, Música y proyectos.
+	macOS counts it in System Data. It is not your files.	macOS los cuenta en Datos del sistema. No son tus archivos.
+	macOS manages it.	macOS la gestiona.
+	{count} files, {size} online. They use no space here.	{count} archivos, {size} en línea. No usan espacio aquí.
+	{size} of the available space has files that macOS removes when a program needs space.	{size} del espacio disponible son archivos que macOS elimina cuando un programa necesita espacio.
+	{size} of the {system} in System Data belongs to OneDrive apps: {data} of app data, and {cache} of caches and logs. The other data is not from OneDrive, or DriveCraft cannot identify it.	{size} de los {system} en Datos del sistema son de aplicaciones de OneDrive: {data} de datos de aplicación y {cache} de cachés y registros. Los otros datos no son de OneDrive, o DriveCraft no los puede identificar.
+	{used} of {total} used	{used} de {total} en uso
+@plural	Reading the sizes… {n} file|Reading the sizes… {n} files	Leyendo los tamaños… {n} archivo|Leyendo los tamaños… {n} archivos
+@plural	macOS protects {n} folder|macOS protects {n} folders	macOS protege {n} carpeta|macOS protege {n} carpetas
+@plural	{count} file|{count} files	{count} archivo|{count} archivos
+	The Trash is one of them, so its size is not in the list.	La Papelera es una de ellas, así que su tamaño no está en la lista.
+	Hide analysis	Ocultar análisis
+	The analysis runs only when you start it. Hide it to stop all its work and to free its memory. The sync does not need it.	El análisis solo se ejecuta cuando lo inicias. Ocúltalo para detener todo su trabajo y liberar su memoria. La sincronización no lo necesita.
+	Anyone with the link	Cualquiera con el enlace
+	Back	Atrás
+	Browse files by	Explorar archivos por
+	By you	Por ti
+	DriveCraft does not know a recent file of this account yet.	DriveCraft todavía no conoce archivos recientes de esta cuenta.
+	DriveCraft does not show OneNote notebooks. Open them in OneNote.	DriveCraft no muestra los blocs de notas de OneNote. Ábrelos en OneNote.
+	DriveCraft found no person who shares a file with you, or who can open your files.	DriveCraft no encontró personas que compartan archivos contigo o que puedan abrir los tuyos.
+	DriveCraft found no pictures in this account.	DriveCraft no encontró imágenes en esta cuenta.
+	DriveCraft knows no deleted item of this account.	DriveCraft no conoce elementos eliminados de esta cuenta.
+	Filter by name or person	Filtrar por nombre o persona
+	Free up space automatically	Liberar espacio automáticamente
+	Home	Inicio
+	Microsoft gives no shared items for this account. Open the website to see all of them.	Microsoft no da elementos compartidos de esta cuenta. Abre el sitio web para verlos todos.
+	Microsoft no longer gives other apps the full list. Some items can be only on the website.	Microsoft ya no da la lista completa a otras apps. Algunos elementos pueden estar solo en el sitio web.
+	My files	Mis archivos
+	No recent file matches the filter.	Ningún archivo reciente coincide con el filtro.
+	Nothing here matches the filter.	Nada aquí coincide con el filtro.
+	Once a day, DriveCraft removes the local copies of files on demand that you did not use for some time. First it compares each copy with the file online. The files stay online and in Finder, and macOS downloads a file again when you open it. Folders with "Always keep" do not change.	Una vez al día, DriveCraft quita las copias locales de los archivos a petición que no usaste durante un tiempo. Antes compara cada copia con el archivo en línea. Los archivos siguen en línea y en el Finder, y macOS descarga un archivo otra vez cuando lo abres. Las carpetas con "Mantener siempre" no cambian.
+	OneDrive for work or school does not let other apps restore a file. Restore it on the OneDrive website.	OneDrive para el trabajo o la escuela no permite que otras apps restauren un archivo. Restáuralo en el sitio web de OneDrive.
+	Only OneDrive accounts with files on demand have this page.	Solo las cuentas de OneDrive con archivos a petición tienen esta página.
+	Open on the website	Abrir en el sitio web
+	Open the account	Abrir la cuenta
+	People	Personas
+	Quick access	Acceso rápido
+	Read again	Leer de nuevo
+	Reading the list…	Leyendo la lista…
+	Recent	Recientes
+	Recycle bin	Papelera de reciclaje
+	Restore	Restaurar
+	Shared	Compartido
+	Show less	Mostrar menos
+	Show more	Mostrar más
+	Space on this Mac	Espacio en este Mac
+	The items in the top folder and in the folders there.	Los elementos de la carpeta principal y de las carpetas que hay en ella.
+	The items that DriveCraft saw before their delete. For a work or school account, restore them on the website.	Los elementos que DriveCraft vio antes de que se eliminaran. Si la cuenta es del trabajo o de la escuela, restáuralos en el sitio web.
+	The items that DriveCraft saw before their delete. The website shows all of them.	Los elementos que DriveCraft vio antes de que se eliminaran. El sitio web los muestra todos.
+	The time starts at the last opening, change, or download that macOS knows.	El tiempo empieza en la última apertura, modificación o descarga que macOS conoce.
+	This computer	Este equipo
+	This file is only online. To open it, switch on its folder for this computer.	Este archivo solo está en línea. Para abrirlo, activa su carpeta en este equipo.
+	This folder does not exist any more.	Esta carpeta ya no existe.
+	This folder is empty.	Esta carpeta está vacía.
+	This page needs files on demand. Switch on "Show all files in Finder" for the account.	Esta página necesita los archivos a petición. Activa "Mostrar todos los archivos en Finder" en la cuenta.
+	Days without use	Días sin uso
+	View online	Ver en línea
+	With you	Contigo
+	Yesterday	Ayer
+	You share no item in the top folder or in the folders there.	No compartes ningún elemento de la carpeta principal ni de las carpetas que hay en ella.
+@plural	DriveCraft freed {size}: the local copy of {n} file that you did not use. It stays online.|DriveCraft freed {size}: the local copies of {n} files that you did not use. They stay online.	DriveCraft liberó {size}: la copia local de {n} archivo que no usaste. Sigue en línea.|DriveCraft liberó {size}: las copias locales de {n} archivos que no usaste. Siguen en línea.
+@plural	{n} item|{n} items	{n} elemento|{n} elementos
+	Shared by me	Compartidos por mí
+	No sign-in is necessary. People can give the link to others.	No hace falta iniciar sesión. Se puede pasar el enlace a otras personas.
+	People in your organization	Personas de tu organización
+	They must sign in with their work or school account.	Deben iniciar sesión con su cuenta profesional o educativa.
+	Only people with existing access	Solo personas con acceso existente
+	The link changes no permission.	El enlace no cambia ningún permiso.
+	People you choose	Personas que elijas
+	Only the people whose email addresses you type.	Solo las personas cuyos correos escribas.
+	Can edit	Puede editar
+	Make any changes	Hacer cualquier cambio
+	Can review	Puede revisar
+	Can only suggest changes	Solo puede sugerir cambios
+	Can view	Puede ver
+	Cannot make changes	No puede hacer cambios
+	Cannot download	No puede descargar
+	Can view, but not download	Puede ver, pero no descargar
+	Share "{name}"	Compartir "{name}"
+	Add email addresses	Añade correos electrónicos
+	Add a message	Añade un mensaje
+	OneDrive sends no message with these settings.	OneDrive no envía mensajes con esta configuración.
+	Send	Enviar
+	Link settings	Configuración del enlace
+	The link works for	El enlace funciona para
+	More settings	Más opciones
+	Expiration date	Fecha de expiración
+	Who has access	Quién tiene acceso
+	Nobody else has access.	Nadie más tiene acceso.
+	Owner	Propietario
+	From a folder above	De una carpeta superior
+	Remove access	Quitar acceso
+	Remove this access? The link or the person cannot open the item any more.	¿Quitar este acceso? El enlace o la persona ya no podrá abrir el elemento.
+	Invitation sent	Invitación enviada
+	This link existed before. If the new password does not work, remove the link and make it again.	Este enlace ya existía. Si la contraseña nueva no funciona, quita el enlace y créalo de nuevo.
+	until {date}	hasta el {date}
+	with a password	con contraseña
+	Type an email address, or select a different audience in the link settings.	Escribe un correo electrónico o elige otros destinatarios en la configuración del enlace.
+	Anyone who gets this link can change the content without a sign-in.	Cualquiera que reciba este enlace puede cambiar el contenido sin iniciar sesión.
+	"{text}" is not an email address.	"{text}" no es un correo electrónico.
+	OneDrive does not allow these settings for this item.	OneDrive no permite esta configuración para este elemento.
+	OneDrive cannot send this link. Copy it.	OneDrive no puede enviar este enlace. Cópialo.
+	The expiration date must be in the future.	La fecha de expiración debe ser futura.
+	The message is too long.	El mensaje es demasiado largo.
+	Audience	Destinatarios
+	Permission	Permiso
+	Your organization does not allow this link. Select a different audience.	Tu organización no permite este enlace. Elige otros destinatarios.
+	OneDrive did not use these settings: {settings}. DriveCraft removed the new link.	OneDrive no aplicó esta configuración: {settings}. DriveCraft eliminó el enlace nuevo.
+	This item has a link with other settings ({settings}). Remove that link in "Who has access", then try again.	Este elemento tiene un enlace con otra configuración ({settings}). Quita ese enlace en "Quién tiene acceso" e inténtalo de nuevo.
+	OneDrive could not share the item with all these people. Look at "Who has access".	OneDrive no pudo compartir el elemento con todas estas personas. Revisa "Quién tiene acceso".
+	The people have access, but OneDrive did not use these settings: {settings}. Look at "Who has access".	Las personas tienen acceso, pero OneDrive no aplicó esta configuración: {settings}. Revisa "Quién tiene acceso".
+	You cannot remove this access here.	No puedes quitar este acceso aquí.
+	Hide from Recent	Ocultar de recientes
+	Show in Recent	Mostrar en recientes
+	Hidden from Recent	Ocultos de recientes
+	Back to Recent	Volver a recientes
+	These files do not show in Recent. They did not move, and they stay online.	Estos archivos no aparecen en recientes. No se movieron y siguen en línea.
+@plural	{n} hidden file|{n} hidden files	{n} archivo oculto|{n} archivos ocultos

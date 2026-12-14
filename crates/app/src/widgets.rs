@@ -139,6 +139,29 @@ pub fn icon_button(ui: &mut Ui, icon: &str, tooltip: &str) -> Response {
         .on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// A path in one line. When it is too long, the first folders go: the end of
+/// a path tells more. The full path shows on hover.
+pub fn path_label(ui: &mut Ui, path: &str, font: egui::FontId, color: Color32) -> Response {
+    let width = ui.available_width();
+    let fits = |text: &str| {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.to_string(), font.clone(), color);
+        galley.size().x <= width
+    };
+    let mut text = path.to_string();
+    let mut rest = path;
+    while !fits(&text) {
+        let Some((_, end)) = rest.split_once('/') else {
+            break;
+        };
+        rest = end;
+        text = format!("…/{rest}");
+    }
+    ui.add(egui::Label::new(RichText::new(text).font(font).color(color)).truncate())
+        .on_hover_text(path)
+}
+
 /// A link-style text button.
 pub fn link(ui: &mut Ui, text: &str) -> Response {
     let t = Tokens::of(ui);
@@ -371,16 +394,25 @@ pub fn provider_button(ui: &mut Ui, width: f32, label: &str) -> Response {
 }
 
 /// A sidebar row for one account: a status dot, the name, and under them a
-/// small storage bar with "used of total".
+/// small storage bar with "used of total", and the space on this computer.
+/// Returns the row and its small settings button, with the name `settings`.
 pub fn account_item(
     ui: &mut Ui,
     name: &str,
     dot: Color32,
     storage: Option<(u64, u64)>,
+    local: Option<String>,
     selected: bool,
-) -> Response {
+    settings: &str,
+) -> (Response, Response) {
     let t = Tokens::of(ui);
-    let height = if storage.is_some() { 54.0 } else { 36.0 };
+    let lines = [storage.is_some(), local.is_some()];
+    let lines = lines.iter().filter(|l| **l).count() as f32;
+    let height = if lines > 0.0 {
+        37.0 + 17.0 * lines
+    } else {
+        36.0
+    };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
     let bg = if selected {
@@ -390,9 +422,16 @@ pub fn account_item(
     } else {
         Color32::TRANSPARENT
     };
+    let gear = Rect::from_center_size(
+        pos2(rect.right() - 20.0, rect.top() + 18.0),
+        vec2(26.0, 26.0),
+    );
+    let button = ui.interact(gear, resp.id.with("settings"), Sense::click());
+    let label = format!("{settings}: {name}");
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(RADIUS), bg);
-    let line = if storage.is_some() {
+    let line = if lines > 0.0 {
         rect.top() + 18.0
     } else {
         rect.center().y
@@ -400,7 +439,19 @@ pub fn account_item(
     p.circle_filled(pos2(rect.left() + 21.0, line), 4.0, dot);
     let text_color = if selected { t.accent_text } else { t.text };
     let left = rect.left() + 42.0;
-    p.with_clip_rect(rect.shrink(4.0)).text(
+    if button.hovered() {
+        p.rect_filled(gear, CornerRadius::same(RADIUS), t.pressed);
+    }
+    p.text(
+        gear.center(),
+        Align2::CENTER_CENTER,
+        crate::icons::SETTINGS,
+        icon_font(14.0),
+        t.icon,
+    );
+    let mut name_area = rect.shrink(4.0);
+    name_area.set_right(gear.left() - 4.0);
+    p.with_clip_rect(name_area).text(
         pos2(left, line),
         Align2::LEFT_CENTER,
         name,
@@ -438,7 +489,21 @@ pub fn account_item(
             p.rect_filled(fill, CornerRadius::same(2), t.accent);
         }
     }
-    resp.on_hover_cursor(CursorIcon::PointingHand)
+    if let Some(local) = local {
+        p.text(
+            pos2(left, line + 2.0 + 17.0 * lines),
+            Align2::LEFT_CENTER,
+            local,
+            regular(11.0),
+            t.text_faint,
+        );
+    }
+    (
+        resp.on_hover_cursor(CursorIcon::PointingHand),
+        button
+            .on_hover_text(settings)
+            .on_hover_cursor(CursorIcon::PointingHand),
+    )
 }
 
 pub fn progress(ui: &mut Ui, fraction: Option<f32>) {
