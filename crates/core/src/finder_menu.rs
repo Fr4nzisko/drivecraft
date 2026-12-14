@@ -115,8 +115,10 @@ pub fn request(message: &str) -> Vec<PathBuf> {
 /// The path of the folder `path` in the account, with the spelling of the
 /// selection: Finder can give a different Unicode form.
 fn path_in(account: &Account, path: &Path) -> Option<String> {
-    let root = format!("{}/", nfc(&account.local_dir.to_string_lossy()));
-    let path = nfc(&path.to_string_lossy());
+    // The paths of the selection use "/", also on Windows.
+    let form = |p: &Path| nfc(&p.to_string_lossy()).replace(std::path::MAIN_SEPARATOR, "/");
+    let root = format!("{}/", form(&account.local_dir));
+    let path = form(path);
     let path = path.strip_prefix(&root)?;
     let known = account
         .next_entries()

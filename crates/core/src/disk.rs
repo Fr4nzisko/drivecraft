@@ -159,7 +159,10 @@ impl Places {
                 _ => above,
             };
         };
-        let inside = inside.to_string_lossy();
+        // The names below use "/", also on Windows.
+        let inside = inside
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/");
         // Microsoft OneDrive and its old copies, for example
         // "OneDrive-Personal (2026-01-31 10:00 AM)".
         let name = inside
