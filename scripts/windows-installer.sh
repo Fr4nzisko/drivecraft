@@ -25,7 +25,13 @@ for zip in "${zips[@]}"; do
     work="$root/target/installer/$arch"
     rm -rf "$work"
     mkdir -p "$work"
-    unzip -q "$zip" -d "$work"
+    # Not each Windows runner has unzip. The tar of Windows also reads zip files.
+    if command -v unzip >/dev/null; then
+        unzip -q "$zip" -d "$work"
+    else
+        "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" \
+            -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$work")"
+    fi
     # Git Bash changes arguments that look like paths. /D is not a path.
     MSYS_NO_PATHCONV=1 iscc /Q \
         "/DVersion=$version" "/DArch=$arch" \
