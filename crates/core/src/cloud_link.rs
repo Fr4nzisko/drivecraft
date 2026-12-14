@@ -12,6 +12,7 @@
 //! - The sync of the local folder never runs through the link:
 //!   `check_local_dir` refuses each path in `CloudStorage`.
 
+#[cfg(unix)]
 use crate::snapshot::is_junk;
 use std::fs;
 use std::io;
