@@ -455,6 +455,10 @@ struct App {
     /// The accounts with files on demand whose local folder has files of its
     /// own (`Event::FolderLink`).
     old_files: HashSet<String>,
+    /// The accounts whose location in Finder the user did not enable yet.
+    finder_off: HashSet<String>,
+    /// The last question to macOS about `finder_off`.
+    finder_checked: Option<std::time::Instant>,
     /// The folder dialogs. Each request carries the id of its account.
     dialogs: craft_dialogs::Dialogs<String>,
 }
@@ -600,6 +604,8 @@ impl App {
             open_window: false,
             places: HashMap::new(),
             old_files: HashSet::new(),
+            finder_off: HashSet::new(),
+            finder_checked: None,
             dialogs: craft_dialogs::Dialogs::new(craft_dialogs::Wake::none()),
         }
     }
@@ -883,15 +889,18 @@ impl App {
                     );
                     self.add_activity(EntryKind::Error, None, text);
                 }
-                finder::Notice::Disabled(id) => self.add_activity(
-                    EntryKind::Info,
-                    Some(id),
-                    t(
-                        "To see your files, open Finder, select DriveCraft in the sidebar, and \
-                       click Enable.",
-                    )
-                    .to_string(),
-                ),
+                finder::Notice::Enabled(id, true) => {
+                    if self.finder_off.remove(&id) {
+                        self.finder.retry(&id);
+                        self.finder.location(&id);
+                    }
+                }
+                finder::Notice::Enabled(id, false) => {
+                    if self.finder_off.insert(id.clone()) {
+                        let text = t(pages::ENABLE).to_string();
+                        self.add_activity(EntryKind::Info, Some(id), text);
+                    }
+                }
             }
         }
         while let Ok(ev) = self.engine.rx.try_recv() {
@@ -1084,12 +1093,18 @@ impl App {
         let added = s
             .accounts
             .iter()
-            .find(|a| !old.contains(&a.id) && (!first || a.awaiting_selection));
+            .find(|a| !old.contains(&a.id) && (!first || (a.awaiting_selection && a.local_sync)));
         if let Some(a) = added {
             self.adding = false;
             self.add_error = None;
-            self.page = Page::Account(a.id.clone());
             self.account_tab = AccountTab::Folders;
+            if a.in_finder {
+                // Files on demand: all files are there, without a question.
+                self.drive.choose(&a.id);
+                drive::go(self, Page::MyFiles);
+            } else {
+                self.page = Page::Account(a.id.clone());
+            }
         }
         if first {
             self.form_interval = s.sync_interval_minutes;
@@ -1099,6 +1114,8 @@ impl App {
         let ids: HashSet<String> = s.accounts.iter().map(|a| a.id.clone()).collect();
         self.trees.retain(|k, _| ids.contains(k));
         self.old_files.retain(|k| ids.contains(k));
+        let in_finder = |id: &String| s.accounts.iter().any(|a| a.in_finder && &a.id == id);
+        self.finder_off.retain(in_finder);
         self.sync_folders.retain(|k, _| ids.contains(k));
         self.storage.retain(|k, _| ids.contains(k));
         self.local.retain(&ids);
@@ -2830,6 +2847,13 @@ mod preview {
             paused.paused = true;
             shoot("overview-paused", paused, dark);
             shoot("account-folders", demo_app(personal()), dark);
+            // After a sign-in to OneDrive: no folder downloads.
+            let work = Page::Account("onedrive-2".into());
+            shoot("account-first-sync", demo_app(work), dark);
+            let mut enable = finder_demo();
+            enable.page = Page::MyFiles;
+            enable.finder_off.insert("onedrive".into());
+            shoot("files-enable", enable, dark);
             // The files are under the folders.
             let mut files = demo_app(personal());
             files.trees.get_mut("onedrive").unwrap().expanded.clear();

@@ -322,6 +322,38 @@ pub fn new_account_dir(home: &Path, name: &str, taken: &[PathBuf]) -> PathBuf {
         .expect("an unused folder name exists")
 }
 
+/// The folder that follows a new name of the account `id`, or None when its
+/// folder stays. Only a folder in `~/DriveCraft` whose files do not sync
+/// follows the name: with files on demand it is only a link, and before the
+/// first sync it has no history. The user selected any other folder, and a
+/// move of a folder that syncs could look like a delete of all its files.
+pub fn renamed_dir(settings: &Settings, id: &str, home: &Path) -> Option<PathBuf> {
+    let account = settings.account(id)?;
+    let syncs = account.local_sync && !account.awaiting_selection;
+    if syncs || account.local_dir.parent() != Some(&accounts_root(home)) {
+        return None;
+    }
+    // A name can have characters that a folder name cannot have.
+    let name: String = account
+        .name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    let name = name.trim().trim_matches('.').trim();
+    if name.is_empty() || account.local_dir.file_name().is_some_and(|n| n == name) {
+        return None;
+    }
+    Some(new_account_dir(
+        home,
+        name,
+        &settings.other_account_dirs(id),
+    ))
+}
+
 /// Refuses local folders that must not hold a synced copy. `other_accounts`
 /// are the folders of the other DriveCraft accounts.
 pub fn check_local_dir(dir: &Path, home: &Path, other_accounts: &[PathBuf]) -> Result<()> {
@@ -1181,6 +1213,18 @@ impl Account {
         self.local_folders(false)
             .map(|(new, _)| new)
             .unwrap_or_default()
+    }
+
+    /// Shows all files in Finder and downloads only what the user opens. The
+    /// local folder does not sync. Before the first sync, no folder stays
+    /// selected: a later **Sync the local folder** then downloads only what
+    /// the user switches on.
+    pub fn start_on_demand(&mut self) {
+        self.in_finder = true;
+        self.local_sync = false;
+        if self.awaiting_selection {
+            self.pending_pin.clear();
+        }
     }
 
     /// The top-level folders that do not sync, have a hidden name (".…") or
@@ -2221,6 +2265,61 @@ mod tests {
             new_account_dir(&home, "Personal", &taken),
             home.join("DriveCraft/Personal")
         );
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn files_on_demand_select_no_folder_for_a_download() {
+        let mut a = Account {
+            awaiting_selection: true,
+            ..Account::default()
+        };
+        a.pending_pin.insert("Docs".into());
+        a.start_on_demand();
+        assert!(a.in_finder && !a.local_sync && a.awaiting_selection);
+        assert_eq!(a.next_entries().count(), 0);
+        // An account that synced before keeps its selection.
+        let mut synced = Account::default();
+        synced.pinned.insert("Docs".into());
+        synced.start_on_demand();
+        assert!(synced.in_finder && !synced.local_sync && synced.pinned.contains("Docs"));
+    }
+
+    #[test]
+    fn only_a_folder_that_does_not_sync_follows_the_name() {
+        let home = std::env::temp_dir().join("drivecraft-renamed-dir");
+        let _ = fs::remove_dir_all(&home);
+        let root = home.join("DriveCraft");
+        fs::create_dir_all(root.join("Taken")).unwrap();
+        let dir = |name: &str, change: &dyn Fn(&mut Account)| {
+            let mut a = Account {
+                id: "a".into(),
+                name: name.into(),
+                local_dir: root.join("OneDrive"),
+                local_sync: false,
+                in_finder: true,
+                ..Account::default()
+            };
+            change(&mut a);
+            let mut s = Settings::default();
+            s.accounts.push(a);
+            renamed_dir(&s, "a", &home)
+        };
+        let same = |_: &mut Account| {};
+        assert_eq!(dir("Personal", &same), Some(root.join("Personal")));
+        assert_eq!(dir("OneDrive", &same), None);
+        assert_eq!(dir("Taken", &same), Some(root.join("Taken 2")));
+        assert_eq!(dir("Home: a/b", &same), Some(root.join("Home- a-b")));
+        for name in ["..", " . ", ""] {
+            assert_eq!(dir(name, &same), None, "{name}");
+        }
+        // A folder that syncs, and a folder that the user selected.
+        assert_eq!(dir("Personal", &|a| a.local_sync = true), None);
+        let other = |a: &mut Account| a.local_dir = home.join("Files");
+        assert_eq!(dir("Personal", &other), None);
+        // Before the first sync.
+        let waits = |a: &mut Account| (a.local_sync, a.awaiting_selection) = (true, true);
+        assert_eq!(dir("Personal", &waits), Some(root.join("Personal")));
         let _ = fs::remove_dir_all(&home);
     }
 

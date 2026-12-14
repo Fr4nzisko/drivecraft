@@ -87,6 +87,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.24.1" date="2026-12-14">
+      <description>
+        <ul>
+          <li>OneDrive on macOS 13 and later: a new account uses files on demand. You see all your files and folders at once, and a file downloads only when you open it.</li>
+          <li>On these accounts, Start sync no longer downloads all files. It shows the files and folders only.</li>
+          <li>A new name of an account with files on demand also changes its folder and its location in Finder. Two accounts cannot have the same name.</li>
+          <li>DriveCraft shows a card while macOS waits for you to enable the location in Finder.</li>
+          <li>The sidebar shortens a long account name.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.24.0" date="2026-12-13">
       <description>
         <ul>

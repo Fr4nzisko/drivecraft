@@ -21,8 +21,9 @@ pub enum Notice {
     NotFree(String),
     /// The folder with the files on demand of an account.
     Location(String, std::path::PathBuf),
-    /// macOS shows the files only after the user enables the location.
-    Disabled(String),
+    /// macOS shows the files only after the user enables the location: the
+    /// account, and true when it is enabled.
+    Enabled(String, bool),
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -156,7 +157,7 @@ mod mac {
                     }
                     None => {
                         try_again(&id);
-                        check_enabled(&id, notices.clone());
+                        check_enabled(&id, notices.clone(), wake.clone());
                         // Also for an account whose local folder syncs: the
                         // Storage page reads the location.
                         find_location(&id, notices.clone(), wake.clone());
@@ -316,6 +317,13 @@ mod mac {
             find_location(account, self.notices.0.clone(), self.wake.clone());
         }
 
+        /// Asks if the user enabled the location (`Notice::Enabled`).
+        pub fn check(&self, account: &str) {
+            if self.ready {
+                check_enabled(account, self.notices.0.clone(), self.wake.clone());
+            }
+        }
+
         /// A change did not go online: macOS tries again.
         pub fn retry(&self, account: &str) {
             try_again(account);
@@ -415,16 +423,20 @@ mod mac {
         }
     }
 
-    /// Sends a notice when the user did not enable the location yet.
-    fn check_enabled(id: &str, notices: Sender<Notice>) {
+    /// Tells if the user enabled the location. No notice without a location.
+    fn check_enabled(id: &str, notices: Sender<Notice>, wake: Option<eframe::egui::Context>) {
         let id = id.to_string();
         let found = RcBlock::new(
             move |domains: NonNull<NSArray<NSFileProviderDomain>>, _: *mut NSError| {
-                let disabled = unsafe { domains.as_ref() }
+                let enabled = unsafe { domains.as_ref() }
                     .iter()
-                    .any(|d| unsafe { d.identifier().to_string() == id && !d.userEnabled() });
-                if disabled {
-                    let _ = notices.send(Notice::Disabled(id.clone()));
+                    .find(|d| unsafe { d.identifier() }.to_string() == id)
+                    .map(|d| unsafe { d.userEnabled() });
+                if let Some(enabled) = enabled {
+                    let _ = notices.send(Notice::Enabled(id.clone(), enabled));
+                    if let Some(ctx) = &wake {
+                        ctx.request_repaint();
+                    }
                 }
             },
         );
@@ -469,6 +481,8 @@ mod other {
         pub fn retry(&self, _account: &str) {}
 
         pub fn location(&self, _account: &str) {}
+
+        pub fn check(&self, _account: &str) {}
 
         pub fn open(&self, _account: &str) {}
 

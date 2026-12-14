@@ -449,15 +449,10 @@ pub fn account_item(
         icon_font(14.0),
         t.icon,
     );
-    let mut name_area = rect.shrink(4.0);
-    name_area.set_right(gear.left() - 4.0);
-    p.with_clip_rect(name_area).text(
-        pos2(left, line),
-        Align2::LEFT_CENTER,
-        name,
-        medium(13.5),
-        text_color,
-    );
+    let mut job = egui::text::LayoutJob::simple_singleline(name.into(), medium(13.5), text_color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(gear.left() - 4.0 - left);
+    let shown = p.layout_job(job);
+    p.galley(pos2(left, line - shown.size().y / 2.0), shown, text_color);
     if let Some((used, total)) = storage {
         let y = line + 19.0;
         let label = p.layout_no_wrap(

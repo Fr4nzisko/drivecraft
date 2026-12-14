@@ -1329,6 +1329,13 @@ impl Engine {
                     self.mark_due(&id);
                 }
             }
+            // **Start sync** of OneDrive shows all files, without a download.
+            // Only an account that has that already, and whose user switched
+            // on **Sync the local folder**, downloads the selected folders.
+            Command::ConfirmSelection(id) if self.starts_on_demand(&id) => {
+                self.start_on_demand(&id);
+                self.save();
+            }
             Command::ConfirmSelection(id) => {
                 if !self.folder_unlinked(&id) {
                     return;
@@ -3231,6 +3238,9 @@ impl Engine {
             top = self.list_dir(&id, "");
         }
         match top {
+            // Files on demand: no folder is selected for a download, so the
+            // account needs no check of its folders.
+            Ok(_) if self.starts_on_demand(&id) => account.start_on_demand(),
             Ok(top) => {
                 let unreadable = match account.provider.as_str() {
                     "onedrive" => self.unlistable_folders(&id, &top),
@@ -3647,11 +3657,25 @@ impl Engine {
             return Ok(());
         };
         let name = name.trim().to_string();
+        // Finder cannot show two locations with the same name.
+        let taken = |a: &Account| a.id != id && a.name.to_lowercase() == name.to_lowercase();
+        if name != account.name && self.settings.accounts.iter().any(taken) {
+            bail!(tf(
+                "A different account has the name \"{name}\".",
+                &[("name", &name)]
+            ));
+        }
         if !name.is_empty()
             && name != account.name
             && let Some(a) = self.settings.account_mut(id)
         {
             a.name = name;
+            if account.local_dir == local_dir {
+                // The name also counts when the folder cannot follow it.
+                self.report(|s| s.move_folder_to_name(id));
+                self.save();
+                return Ok(());
+            }
         }
         if account.local_dir != local_dir {
             if syncing {
@@ -3684,6 +3708,65 @@ impl Engine {
         }
         self.save();
         Ok(())
+    }
+
+    /// The folder of an account without a local sync gets the name of the
+    /// account (`renamed_dir`). Its location in Finder gets the name from the
+    /// app, and `link_folder` then points the link to it.
+    fn move_folder_to_name(&mut self, id: &str) -> Result<()> {
+        if self.syncs(id) || self.removing.as_deref() == Some(id) {
+            return Ok(());
+        }
+        let Some(new) = crate::settings::renamed_dir(&self.settings, id, &home()) else {
+            return Ok(());
+        };
+        check_local_dir(&new, &home(), &self.settings.other_account_dirs(id))?;
+        let Some(a) = self.settings.account_mut(id) else {
+            return Ok(());
+        };
+        let (old, fs) = (a.local_dir.clone(), a.remote_fs());
+        // A later sync of the new folder must not take missing files as
+        // deleted. The settings say so before the folder moves.
+        a.needs_resync = true;
+        a.local_dir = new.clone();
+        self.settings.save()?;
+        // This moves a link itself, not the files behind it.
+        if fs::symlink_metadata(&old).is_ok()
+            && let Err(e) = fs::rename(&old, &new)
+        {
+            if let Some(a) = self.settings.account_mut(id) {
+                a.local_dir = old;
+            }
+            return Err(e).with_context(|| {
+                tf(
+                    "cannot create {folder}",
+                    &[("folder", &new.display().to_string())],
+                )
+            });
+        }
+        remove_listings(&Settings::bisync_dir(), &session_name(&old, &fs));
+        Ok(())
+    }
+
+    /// True for a OneDrive account that has no files on demand yet, on a
+    /// computer that can show them in Finder.
+    fn starts_on_demand(&self, id: &str) -> bool {
+        #[cfg(target_os = "macos")]
+        let possible = self.finder.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let possible = false;
+        possible
+            && self
+                .settings
+                .account(id)
+                .is_some_and(|a| a.provider == "onedrive" && !a.in_finder)
+    }
+
+    fn start_on_demand(&mut self, id: &str) {
+        if let Some(a) = self.settings.account_mut(id) {
+            a.start_on_demand();
+        }
+        self.report(|s| s.move_folder_to_name(id));
     }
 
     /// Asks GitHub for a new version, once a day, on a thread of its own.
@@ -5832,6 +5915,20 @@ impl Engine {
         })
         .with_context(|| t("cannot show your files in Finder"))?;
         self.finder = Some(finder);
+        // An account of an older version that still waits for its first sync.
+        let waiting: Vec<String> = self
+            .settings
+            .accounts
+            .iter()
+            .filter(|a| a.awaiting_selection && a.local_sync && self.starts_on_demand(&a.id))
+            .map(|a| a.id.clone())
+            .collect();
+        for id in &waiting {
+            self.start_on_demand(id);
+        }
+        if !waiting.is_empty() {
+            self.save();
+        }
         self.update_finder()?;
         self.emit.send(Event::FinderReady);
         Ok(())

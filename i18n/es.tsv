@@ -704,3 +704,7 @@ unit	{n} TB	{n} TB
 	Back to Recent	Volver a recientes
 	These files do not show in Recent. They did not move, and they stay online.	Estos archivos no aparecen en recientes. No se movieron y siguen en línea.
 @plural	{n} hidden file|{n} hidden files	{n} archivo oculto|{n} archivos ocultos
+	One step in Finder	Un paso en el Finder
+	The sync shows all your files and folders here and in Finder. A file downloads only when you open it.	La sincronización muestra todos tus archivos y carpetas aquí y en el Finder. Un archivo se descarga solo cuando lo abres.
+	The name in DriveCraft and in Finder.	El nombre en DriveCraft y en el Finder.
+	A different account has the name "{name}".	Otra cuenta tiene el nombre «{name}».

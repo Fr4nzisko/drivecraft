@@ -798,6 +798,7 @@ fn home(app: &mut App, ui: &mut Ui, account: &Account) {
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         title(ui, t("Home"));
         ui.add_space(12.0);
+        pages::enable_card(app, ui, account);
         let status = app.status();
         let fine = matches!(
             status,
@@ -1064,6 +1065,7 @@ fn kind_filters(app: &mut App, ui: &mut Ui) {
 fn my_files(app: &mut App, ui: &mut Ui, account: &Account) {
     crumbs(app, ui);
     ui.add_space(12.0);
+    pages::enable_card(app, ui, account);
     let view = View::Folder(app.drive.folder.clone());
     let empty = t("This folder is empty.");
     let Some(items) = loaded(app, ui, account, view, empty) else {

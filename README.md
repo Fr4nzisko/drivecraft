@@ -151,7 +151,8 @@ Download a package for your computer (x64 or Arm) from the
 2. Start DriveCraft, and select your cloud. Sign in in the browser window
    that opens.
 3. Switch off the folders that you want only online, then select
-   **Start sync**.
+   **Start sync**. OneDrive on macOS 13 or later has no such step: you see all
+   your files, and a file downloads only when you open it.
 4. To add one more account, select **Add account** in the sidebar.
 
 ## The app
@@ -240,6 +241,7 @@ It works like the official OneDrive client before "Files On-Demand", or like sel
 - The files in the root of the account sync too. Each one has its own switch on the **Folders** tab: off, it stays online, and its local copy goes. A new file in the root syncs. A file in a folder follows the switch of its folder.
 - A new account starts with all top-level folders on. DriveCraft does not sync it yet: it opens **Folders** of the account.
   Switch off the folders that you want only online, then click **Start sync**. Only then does the first download start.
+  OneDrive on macOS 13 or later is different: a new account uses files on demand. DriveCraft and Finder show all your files at once, and a file downloads only when you open it. The first time, click **Enable** in Finder.
 - When you switch a folder off, the next sync uploads all local changes first. Then it deletes the local copy. The files stay online.
 - On macOS, the context menu of a folder in Finder has the same two choices, also for a folder inside a synced folder:
   **Always Keep on This Device** syncs the folder with all the folders inside it. **Free Up Space** deletes the local copy after its files are online. The folder then goes from Finder: to get it back, switch it on in **Folders**.

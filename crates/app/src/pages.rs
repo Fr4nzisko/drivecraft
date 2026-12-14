@@ -374,7 +374,7 @@ pub fn status_words(app: &App, status: &Status) -> StatusWords {
             _ => None,
         },
         Status::Error(_) => first(&|a| app.errors.contains_key(&a.id)),
-        Status::ChooseFolders => first(&|a| a.awaiting_selection),
+        Status::ChooseFolders => first(&|a| a.awaiting_selection && a.local_sync),
         Status::SignIn => first(&|a| a.needs_sign_in),
         _ => None,
     };
@@ -1688,11 +1688,18 @@ enum FolderAction {
 }
 
 fn folders(app: &mut App, ui: &mut Ui, account: &Account) {
-    if account.awaiting_selection {
-        first_sync_card(app, ui, account);
+    let on_demand = account.provider == "onedrive" && (crate::finder::supported() || cfg!(test));
+    if account.awaiting_selection && account.local_sync {
+        // A OneDrive account starts with files on demand: no folder downloads,
+        // so there is nothing to choose.
+        let choose = !on_demand || account.in_finder;
+        first_sync_card(app, ui, account, choose);
+        if !choose {
+            return;
+        }
         ui.add_space(14.0);
     }
-    if account.provider == "onedrive" && (crate::finder::supported() || cfg!(test)) {
+    if on_demand {
         if account.in_finder {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 on_demand_card(app, ui, account);
@@ -1852,21 +1859,67 @@ fn on_demand_card(app: &mut App, ui: &mut Ui, account: &Account) {
     });
 }
 
-/// After a sign-in: the user switches off the folders that stay only
-/// online, then starts the first sync. Nothing downloads before that.
-fn first_sync_card(app: &mut App, ui: &mut Ui, account: &Account) {
+/// What the user must do once, before Finder shows the files on demand.
+pub const ENABLE: &str = i18n::later(
+    "To see your files, open Finder, select DriveCraft in the sidebar, and click Enable.",
+);
+
+/// `ENABLE`, while macOS waits for the user. It goes away by itself.
+pub fn enable_card(app: &mut App, ui: &mut Ui, account: &Account) {
+    if !app.finder_off.contains(&account.id) {
+        return;
+    }
+    // macOS does not tell when the user enables the location.
+    let pause = std::time::Duration::from_secs(3);
+    if app.finder_checked.is_none_or(|at| at.elapsed() >= pause) {
+        app.finder_checked = Some(std::time::Instant::now());
+        app.finder.check(&account.id);
+    }
+    ui.ctx().request_repaint_after(pause);
+    card(ui, |ui| {
+        widgets::text_and_actions(
+            ui,
+            Align::Center,
+            |ui| card_title(ui, icons::CLOUD, t("One step in Finder"), Some(t(ENABLE))),
+            |ui, ()| {
+                let label = format!("{}  {}", icons::FOLDER_OPEN, t("Open in Finder"));
+                if primary(ui, true, &label).clicked() {
+                    app.finder.open(&account.id);
+                }
+            },
+        );
+    });
+    ui.add_space(14.0);
+}
+
+/// After a sign-in: the start of the first sync. Nothing downloads before
+/// that. With `choose`, the user first selects the folders that download.
+/// Without it, the sync shows all files on demand (`starts_on_demand` in the
+/// engine), and no file downloads.
+fn first_sync_card(app: &mut App, ui: &mut Ui, account: &Account, choose: bool) {
+    let (icon, title, text) = if choose {
+        (
+            icons::FOLDER_CHECK,
+            t("Choose the folders for this computer"),
+            t("Turn off the folders that you want only online. \
+               Nothing downloads until you start the first sync."),
+        )
+    } else {
+        (
+            icons::CLOUD,
+            t("See your files without a download"),
+            t(
+                "The sync shows all your files and folders here and in Finder. \
+               A file downloads only when you open it.",
+            ),
+        )
+    };
     card(ui, |ui| {
         widgets::text_and_actions(
             ui,
             Align::Center,
             |ui| {
-                card_title(
-                    ui,
-                    icons::FOLDER_CHECK,
-                    t("Choose the folders for this computer"),
-                    Some(t("Turn off the folders that you want only online. \
-                         Nothing downloads until you start the first sync.")),
-                );
+                card_title(ui, icon, title, Some(text));
             },
             |ui, ()| {
                 if primary(
@@ -1878,7 +1931,12 @@ fn first_sync_card(app: &mut App, ui: &mut Ui, account: &Account) {
                 {
                     app.engine
                         .send(Command::ConfirmSelection(account.id.clone()));
-                    app.page = Page::Overview;
+                    if choose {
+                        app.page = Page::Overview;
+                    } else {
+                        app.drive.choose(&account.id);
+                        crate::drive::go(app, Page::MyFiles);
+                    }
                 }
             },
         );
@@ -1892,33 +1950,32 @@ fn account_settings(app: &mut App, ui: &mut Ui, account: &Account) {
         card(ui, |ui| {
             card_title(ui, icons::CIRCLE_USER, t("Account"), None);
             ui.add_space(6.0);
-            setting_row(
-                ui,
-                t("Name"),
-                t("The name in DriveCraft. It does not change the folder."),
-                |ui, label| {
-                    let editing = app.form_name.as_ref().is_some_and(|(i, _)| *i == id);
-                    if !editing {
-                        app.form_name = Some((id.clone(), account.name.clone()));
-                    }
-                    let Some((_, text)) = app.form_name.as_mut() else {
-                        return;
-                    };
-                    let changed = text.trim() != account.name && !text.trim().is_empty();
-                    if primary(ui, changed, t("Rename")).clicked() {
-                        app.engine.send(Command::UpdateAccount {
-                            account: id.clone(),
-                            name: text.clone(),
-                            local_dir: account.local_dir.clone(),
-                        });
-                    }
-                    ui.add_sized(
-                        vec2(180.0, 32.0),
-                        egui::TextEdit::singleline(text).align(Align2::LEFT_CENTER),
-                    )
-                    .labelled_by(label);
-                },
-            );
+            let about = match account.in_finder && !account.local_sync {
+                true => t("The name in DriveCraft and in Finder."),
+                false => t("The name in DriveCraft. It does not change the folder."),
+            };
+            setting_row(ui, t("Name"), about, |ui, label| {
+                let editing = app.form_name.as_ref().is_some_and(|(i, _)| *i == id);
+                if !editing {
+                    app.form_name = Some((id.clone(), account.name.clone()));
+                }
+                let Some((_, text)) = app.form_name.as_mut() else {
+                    return;
+                };
+                let changed = text.trim() != account.name && !text.trim().is_empty();
+                if primary(ui, changed, t("Rename")).clicked() {
+                    app.engine.send(Command::UpdateAccount {
+                        account: id.clone(),
+                        name: text.clone(),
+                        local_dir: account.local_dir.clone(),
+                    });
+                }
+                ui.add_sized(
+                    vec2(180.0, 32.0),
+                    egui::TextEdit::singleline(text).align(Align2::LEFT_CENTER),
+                )
+                .labelled_by(label);
+            });
             widgets::separator(ui);
             let used = match app.storage.get(&id) {
                 Some((used, total)) => tf(
