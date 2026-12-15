@@ -16,7 +16,7 @@ use serde::Serialize;
 use super::browse::{cloud_item, is_hidden};
 use super::delta::Change;
 use crate::browse::{CloudItem, Kind};
-use crate::finder::{Mode, Place};
+use crate::finder::{Access, Mode, Place};
 use crate::settings::nfc;
 use crate::snapshot::is_junk;
 
@@ -66,6 +66,14 @@ const SCHEMA: &str = "
         mtime  INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS docs_files ON docs (is_dir, mtime);
+    -- The permission of the user in the shared folders that Finder listed
+    -- (`finder::Access`), and the time of the reading in milliseconds. An item
+    -- without a row has the permission of the folder above it.
+    CREATE TABLE IF NOT EXISTS access (
+        id     TEXT PRIMARY KEY COLLATE NOCASE,
+        access TEXT NOT NULL,
+        time   INTEGER NOT NULL
+    );
     CREATE TRIGGER IF NOT EXISTS items_gone AFTER UPDATE OF deleted ON items
     WHEN NEW.deleted = 1 AND OLD.deleted = 0 BEGIN
         INSERT OR REPLACE INTO gone (id, time)
@@ -678,6 +686,80 @@ impl Store {
         Ok(())
     }
 
+    /// The permission of the user in an item of a different person: its own,
+    /// or the one of the nearest folder above it.
+    pub fn access(&self, id: &str) -> Result<Access> {
+        let mut id = id.to_string();
+        // A loop in the parents must not stop the engine.
+        for _ in 0..64 {
+            let own: Option<String> = self
+                .db
+                .query_row("SELECT access FROM access WHERE id = ?1", [&id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if let Some(own) = own {
+                return Ok(Access::parse(&own));
+            }
+            let parent: Option<String> = self
+                .db
+                .query_row("SELECT parent FROM items WHERE id = ?1", [&id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            match parent {
+                Some(parent) if parent != id && parent != ROOT => id = parent,
+                _ => break,
+            }
+        }
+        Ok(Access::Unknown)
+    }
+
+    /// The folders whose permission is not known, or older than `age`
+    /// milliseconds.
+    pub fn access_due(&self, ids: &[String], now: i64, age: i64) -> Result<Vec<String>> {
+        let mut due = Vec::new();
+        for id in ids {
+            let time: Option<i64> = self
+                .db
+                .query_row("SELECT time FROM access WHERE id = ?1", [id], |r| r.get(0))
+                .optional()?;
+            if time.is_none_or(|t| now - t >= age || t > now) {
+                due.push(id.clone());
+            }
+        }
+        Ok(due)
+    }
+
+    /// Records the permission of the user in a folder. When it changed,
+    /// macOS gets the folder and the items in it again: their permission is
+    /// in `userInfo`. Returns true when it changed.
+    pub fn set_access(&mut self, id: &str, access: Access, now: i64) -> Result<bool> {
+        let tx = self.db.transaction()?;
+        let old = tx
+            .query_row("SELECT access FROM access WHERE id = ?1", [id], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO access (id, access, time) VALUES (?1, ?2, ?3)",
+            params![id, access.as_str(), now],
+        )?;
+        let changed = old.is_none_or(|old| Access::parse(&old) != access);
+        if changed {
+            let ids: Vec<String> = tx
+                .prepare("SELECT id FROM items WHERE deleted = 0 AND (id = ?1 OR parent = ?1)")?
+                .query_map([id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for id in ids {
+                let rev = next_rev(&tx)?;
+                tx.execute("UPDATE items SET rev = ?2 WHERE id = ?1", params![id, rev])?;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     pub fn put(&mut self, item: &Item) -> Result<bool> {
         let tx = self.db.transaction()?;
         let changed = upsert(&tx, item)?;
@@ -1037,5 +1119,48 @@ mod tests {
         let second = s.children(ROOT, "a", 1).unwrap();
         assert_eq!(second[0].id, "b");
         assert!(s.children(ROOT, "b", 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_folder_gives_its_access_to_the_items_in_it() {
+        let mut s = store();
+        let top = entry(ROOT, "shared/a/d#1", "A", true);
+        let inner = entry("shared/a/d#1", "shared/a/d#2", "B", true);
+        let file = entry("shared/a/d#2", "shared/a/d#3", "c.xlsx", false);
+        for i in [&top, &inner, &file] {
+            s.put(i).unwrap();
+        }
+        assert_eq!(s.access(&file.id).unwrap(), Access::Unknown);
+        assert!(s.set_access(&top.id, Access::Edit, 1000).unwrap());
+        assert_eq!(s.access(&file.id).unwrap(), Access::Edit);
+        assert!(s.set_access(&inner.id, Access::View, 1000).unwrap());
+        assert_eq!(s.access(&file.id).unwrap(), Access::View);
+        assert_eq!(s.access(&top.id).unwrap(), Access::Edit);
+    }
+
+    #[test]
+    fn a_new_access_shows_the_folder_and_its_items_again() {
+        let mut s = store();
+        let top = entry(ROOT, "shared/a/d#1", "A", true);
+        let file = entry("shared/a/d#1", "shared/a/d#3", "c.xlsx", false);
+        s.put(&top).unwrap();
+        s.put(&file).unwrap();
+        let anchor = s.anchor().unwrap();
+        assert!(s.set_access(&top.id, Access::View, 1000).unwrap());
+        let (changed, _, _) = s.changes(&anchor, 100).unwrap().unwrap();
+        assert_eq!(changed.len(), 2);
+        // The same access again changes nothing.
+        let anchor = s.anchor().unwrap();
+        assert!(!s.set_access(&top.id, Access::View, 2000).unwrap());
+        assert!(s.changes(&anchor, 100).unwrap().unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn the_access_is_read_again_after_an_hour() {
+        let mut s = store();
+        let ids = ["a".to_string(), "b".to_string()];
+        s.set_access("a", Access::Edit, 1000).unwrap();
+        assert_eq!(s.access_due(&ids, 2000, 3600).unwrap(), ["b"]);
+        assert_eq!(s.access_due(&ids, 1000 + 3600, 3600).unwrap(), ids);
     }
 }

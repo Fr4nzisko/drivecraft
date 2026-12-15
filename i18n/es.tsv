@@ -498,6 +498,8 @@ unit	{n} TB	{n} TB
 	Close	Cerrar
 	Shared with me	Compartidos conmigo
 	"{name}" belongs to a different person. Your change stays on this Mac and does not go online. To keep it, copy the file to a different folder.	"{name}" es de otra persona. Tu cambio queda en este Mac y no sube a la nube. Para conservarlo, copia el archivo a otra carpeta.
+	"{name}" belongs to a different person. You can edit it online, but DriveCraft does not send changes to the files of other people. Your change stays on this Mac. To change the file for all people, right-click it in Finder and select View Online.	"{name}" es de otra persona. Puedes editarlo en línea, pero DriveCraft no envía cambios a los archivos de otras personas. Tu cambio se queda en este Mac. Para cambiar el archivo para todos, haz clic derecho en él en Finder y elige Ver en línea.
+	You can only view "{name}". Your change stays on this Mac and does not go online. To change the file, ask its owner for permission to edit.	Solo puedes ver "{name}". Tu cambio se queda en este Mac y no se sube. Para cambiar el archivo, pide permiso para editar a su propietario.
 	Disk of this computer	Disco de este equipo
 	Reading the disk…	Leyendo el disco…
 	Other files	Otros archivos

@@ -6,7 +6,11 @@
 "Online Only" = "Solo en línea";
 "Selective Sync…" = "Sincronización selectiva…";
 "This folder belongs to other people." = "Esta carpeta es de otras personas.";
-"You can open and copy the items in it, but you cannot add items." = "Puedes abrir y copiar sus elementos, pero no añadir nada.";
+"You can edit this folder online, but not here." = "Puedes editar esta carpeta en línea, pero no aquí.";
+"DriveCraft does not add or change items in the folders of other people. To change a file for all people, right-click it and select View Online." = "DriveCraft no añade ni cambia elementos en las carpetas de otras personas. Para cambiar un archivo para todos, haz clic derecho en él y elige Ver en línea.";
+"You can only view this folder." = "Solo puedes ver esta carpeta.";
+"The owner did not give you permission to edit. To add or change items, ask the owner for this permission." = "El propietario no te dio permiso para editar. Para añadir o cambiar elementos, pide este permiso al propietario.";
+"DriveCraft does not add or change items in it. To change a file, right-click it and select View Online. If OneDrive does not let you, ask the owner for permission to edit." = "DriveCraft no añade ni cambia elementos en ella. Para cambiar un archivo, haz clic derecho en él y elige Ver en línea. Si OneDrive no te deja, pide permiso para editar al propietario.";
 "Restore" = "Restaurar";
 "DriveCraft makes this folder." = "DriveCraft crea esta carpeta.";
 "It shows links to your files. Add your files to a different folder." = "Muestra enlaces a tus archivos. Añade tus archivos a otra carpeta.";

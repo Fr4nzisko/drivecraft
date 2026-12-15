@@ -100,13 +100,35 @@ cat >"$out/Contents/Info.plist" <<EOF
                 <dict><key>Continue</key><false/></dict>
             </dict>
         </dict><dict>
-            <key>ActivationRule</key><string>destinationItem.userInfo.shared == YES</string>
+            <key>ActivationRule</key><string>destinationItem.userInfo.shared == YES AND destinationItem.userInfo.access == "edit"</string>
+            <key>Alert</key>
+            <dict>
+                <key>LocalizedTitle</key>
+                <dict><key>NSStringFormat</key><string>You can edit this folder online, but not here.</string></dict>
+                <key>LocalizedSubTitle</key>
+                <dict><key>NSStringFormat</key><string>DriveCraft does not add or change items in the folders of other people. To change a file for all people, right-click it and select View Online.</string></dict>
+                <key>RecoveryOptions</key>
+                <dict><key>Continue</key><false/></dict>
+            </dict>
+        </dict><dict>
+            <key>ActivationRule</key><string>destinationItem.userInfo.shared == YES AND destinationItem.userInfo.access == "view"</string>
+            <key>Alert</key>
+            <dict>
+                <key>LocalizedTitle</key>
+                <dict><key>NSStringFormat</key><string>You can only view this folder.</string></dict>
+                <key>LocalizedSubTitle</key>
+                <dict><key>NSStringFormat</key><string>The owner did not give you permission to edit. To add or change items, ask the owner for this permission.</string></dict>
+                <key>RecoveryOptions</key>
+                <dict><key>Continue</key><false/></dict>
+            </dict>
+        </dict><dict>
+            <key>ActivationRule</key><string>destinationItem.userInfo.shared == YES AND destinationItem.userInfo.access != "edit" AND destinationItem.userInfo.access != "view"</string>
             <key>Alert</key>
             <dict>
                 <key>LocalizedTitle</key>
                 <dict><key>NSStringFormat</key><string>This folder belongs to other people.</string></dict>
                 <key>LocalizedSubTitle</key>
-                <dict><key>NSStringFormat</key><string>You can open and copy the items in it, but you cannot add items.</string></dict>
+                <dict><key>NSStringFormat</key><string>DriveCraft does not add or change items in it. To change a file, right-click it and select View Online. If OneDrive does not let you, ask the owner for permission to edit.</string></dict>
                 <key>RecoveryOptions</key>
                 <dict><key>Continue</key><false/></dict>
             </dict>

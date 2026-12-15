@@ -23,6 +23,7 @@ use super::delta::{Graph, item_id};
 use super::store::{Item, Listing, ROOT};
 use super::write::is_office;
 use super::{Code, Coded, Files, Shared, not_found, options, run_job};
+use crate::finder::Access;
 use crate::i18n::t;
 
 /// The identifier of the folder with the shared items.
@@ -37,6 +38,9 @@ const FOLDERS: usize = 20;
 const NO_TIME: i64 = 24 * 60 * 60 * 1000;
 /// The most shared items. OneDrive gives the newest first.
 const MOST: usize = 2000;
+/// The time before DriveCraft reads the permission in a shared folder again,
+/// in milliseconds.
+const ACCESS_TIME: i64 = 60 * 60 * 1000;
 pub(super) const SELECT: &str =
     "$select=id,name,size,file,folder,fileSystemInfo,parentReference,remoteItem";
 
@@ -231,6 +235,84 @@ fn shared_items(graph: &Graph, own_drive: &str, business: bool) -> Result<Vec<It
     Ok(items)
 }
 
+/// The user, as the permissions of OneDrive name the user: the owner of the
+/// own drive. The token of rclone cannot read `me`.
+#[derive(Debug, PartialEq)]
+pub(super) struct Me {
+    email: String,
+    id: String,
+}
+
+impl Me {
+    fn from_drive(drive: &Value) -> Option<Me> {
+        let user = &drive["owner"]["user"];
+        let email = user["email"].as_str().unwrap_or_default().to_lowercase();
+        let id = user["id"].as_str().unwrap_or_default().to_lowercase();
+        (!email.is_empty() || !id.is_empty()).then_some(Me { email, id })
+    }
+
+    /// `set` is an identity set of a permission (`grantedToV2`).
+    fn is_in(&self, set: &Value) -> bool {
+        ["user", "siteUser"].iter().any(|kind| {
+            let who = &set[*kind];
+            let email = who["email"].as_str().unwrap_or_default().to_lowercase();
+            let login = who["loginName"].as_str().unwrap_or_default().to_lowercase();
+            let id = who["id"].as_str().unwrap_or_default().to_lowercase();
+            let email_is = |e: &str| !self.email.is_empty() && e == self.email;
+            email_is(&email)
+                || login.rsplit_once('|').is_some_and(|(_, e)| email_is(e))
+                || (*kind == "user" && !self.id.is_empty() && id == self.id)
+        })
+    }
+}
+
+/// The identity sets of a permission: one person, a group, or the people of a
+/// link.
+fn granted(p: &Value) -> Vec<&Value> {
+    let one = ["grantedToV2", "grantedTo"].map(|k| &p[k]);
+    let many = ["grantedToIdentitiesV2", "grantedToIdentities"];
+    let many = many.iter().filter_map(|k| p[*k].as_array()).flatten();
+    one.into_iter()
+        .chain(many)
+        .filter(|v| v.is_object())
+        .collect()
+}
+
+/// The permission of the user from the permissions of an item. A group can
+/// give a permission, but OneDrive does not tell who is in it: then the
+/// answer is `Unknown`, never `View`.
+pub(super) fn access(permissions: &[Value], me: &Me, complete: bool) -> Access {
+    let (mut edit, mut view, mut group_edit) = (false, false, false);
+    for p in permissions {
+        let roles = p["roles"].as_array().into_iter().flatten();
+        let writes = roles
+            .filter_map(Value::as_str)
+            .any(|r| matches!(r, "write" | "owner"));
+        let sets = granted(p);
+        // These links let each person in the organization, or each person,
+        // open the item.
+        let everyone = matches!(
+            p["link"]["scope"].as_str(),
+            Some("organization" | "anonymous")
+        );
+        let group = sets
+            .iter()
+            .any(|s| s["group"].is_object() || s["siteGroup"].is_object());
+        if everyone || sets.iter().any(|s| me.is_in(s)) {
+            edit |= writes;
+            view |= !writes;
+        } else if group && writes {
+            group_edit = true;
+        }
+    }
+    match () {
+        _ if edit => Access::Edit,
+        _ if group_edit || !complete => Access::Unknown,
+        _ if view => Access::View,
+        _ => Access::Unknown,
+    }
+}
+
 /// The content of shared folders, in the same order. None: the folder is gone.
 fn children(graph: &Graph, folders: &[String]) -> Result<Vec<Option<Vec<Item>>>> {
     let urls = folders
@@ -288,7 +370,71 @@ impl Shared {
                 items,
             }));
         }
-        files.store().apply(&listings)
+        let changed = files.store().apply(&listings)?;
+        // The permission only selects a text: an error here stops nothing.
+        let access = self.read_access(files, &graph, &listings);
+        Ok(changed | access.unwrap_or(false))
+    }
+
+    /// Reads the permission of the user in the listed folders, and in the
+    /// shared folders at the top. Returns true when one changed.
+    fn read_access(&self, files: &Files, graph: &Graph, listings: &[Listing]) -> Result<bool> {
+        let now = jiff::Timestamp::now().as_millisecond();
+        let folders: Vec<String> = listings
+            .iter()
+            .flat_map(|l| match l.folder == SHARED {
+                true => l
+                    .items
+                    .iter()
+                    .filter(|i| i.is_dir)
+                    .map(|i| i.id.clone())
+                    .collect(),
+                false => vec![l.folder.clone()],
+            })
+            .collect();
+        let due = files.store().access_due(&folders, now, ACCESS_TIME)?;
+        if due.is_empty() {
+            return Ok(false);
+        }
+        let me = self.me(files, graph)?;
+        let urls = due
+            .iter()
+            .map(|id| Ok(format!("{}/permissions", address(id)?)))
+            .collect::<Result<Vec<_>>>()?;
+        let mut changed = false;
+        for (id, (status, body)) in due.iter().zip(graph.batch(&urls)?) {
+            let found = match status {
+                200 => {
+                    let list = body["value"].as_array().cloned().unwrap_or_default();
+                    let complete = body["@odata.nextLink"].is_null();
+                    access(&list, &me, complete)
+                }
+                // A person without the right to see the permissions.
+                403 => Access::Unknown,
+                _ => continue,
+            };
+            changed |= files.store().set_access(id, found, now)?;
+        }
+        Ok(changed)
+    }
+
+    /// The user of the account. It never changes, so the store keeps it.
+    fn me(&self, files: &Files, graph: &Graph) -> Result<Me> {
+        let known = files.store().meta("me")?;
+        if let Some((email, id)) = known.as_deref().and_then(|m| m.split_once('\n')) {
+            return Ok(Me {
+                email: email.into(),
+                id: id.into(),
+            });
+        }
+        let (status, body) = graph.item("me/drive?$select=owner")?;
+        let me = Me::from_drive(&body)
+            .filter(|_| status == 200)
+            .ok_or_else(|| anyhow!(super::delta::error(status, &body)))?;
+        files
+            .store()
+            .set_meta("me", &format!("{}\n{}", me.email, me.id))?;
+        Ok(me)
     }
 
     /// Looks for changes in the shared items that Finder knows.
@@ -505,5 +651,60 @@ mod tests {
             .map(|(_, id)| id)
             .collect();
         assert_eq!(ids, ["b!other#B"]);
+    }
+
+    fn me() -> Me {
+        Me::from_drive(&json!({ "owner": { "user": { "email": "Ana@Example.com", "id": "U1" } } }))
+            .unwrap()
+    }
+
+    fn person(email: &str, id: &str) -> Value {
+        json!({ "user": { "displayName": "A", "id": id },
+                "siteUser": { "email": email, "loginName": format!("i:0#.f|membership|{email}") } })
+    }
+
+    #[test]
+    fn a_permission_of_the_user_gives_the_access() {
+        let read = json!({ "roles": ["read"], "grantedToV2": person("ana@example.com", "") });
+        let write = json!({ "roles": ["write"], "grantedToV2": person("bob@example.com", "") });
+        assert_eq!(
+            access(&[read.clone(), write.clone()], &me(), true),
+            Access::View
+        );
+        let mine = json!({ "roles": ["write"], "grantedToIdentitiesV2": [person("x@example.com", ""), person("", "u1")] });
+        assert_eq!(access(&[read, write, mine], &me(), true), Access::Edit);
+        let owner = json!({ "roles": ["owner"], "grantedTo": { "user": { "id": "U1" } } });
+        assert_eq!(access(&[owner], &me(), true), Access::Edit);
+    }
+
+    #[test]
+    fn a_link_for_all_people_counts() {
+        let link =
+            json!({ "roles": ["write"], "link": { "scope": "organization", "type": "edit" } });
+        assert_eq!(access(&[link], &me(), true), Access::Edit);
+        let link = json!({ "roles": ["read"], "link": { "scope": "anonymous", "type": "view" } });
+        assert_eq!(access(&[link], &me(), true), Access::View);
+        // A link for some people, without the user.
+        let link = json!({ "roles": ["write"], "link": { "scope": "users", "type": "edit" },
+                           "grantedToIdentitiesV2": [person("bob@example.com", "")] });
+        assert_eq!(access(&[link], &me(), true), Access::Unknown);
+    }
+
+    #[test]
+    fn a_group_or_a_part_of_the_list_never_gives_view() {
+        let read = json!({ "roles": ["read"], "grantedToV2": person("ana@example.com", "") });
+        let group = json!({ "roles": ["write"], "grantedToV2": { "siteGroup": { "displayName": "Members" } } });
+        assert_eq!(access(&[read.clone(), group], &me(), true), Access::Unknown);
+        assert_eq!(
+            access(std::slice::from_ref(&read), &me(), false),
+            Access::Unknown
+        );
+        assert_eq!(access(&[], &me(), true), Access::Unknown);
+    }
+
+    #[test]
+    fn a_login_name_with_a_similar_email_is_not_the_user() {
+        let other = json!({ "roles": ["write"], "grantedToV2": { "siteUser": { "loginName": "i:0#.f|membership|xana@example.com" } } });
+        assert_eq!(access(&[other], &me(), true), Access::Unknown);
     }
 }
