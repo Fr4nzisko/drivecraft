@@ -33,6 +33,37 @@ impl Mode {
     }
 }
 
+/// The permission of the user in an item of a different person, as OneDrive
+/// gives it. DriveCraft changes no such item: this only selects the text that
+/// tells the user what to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// The user can change the item online.
+    Edit,
+    /// The user can only open the item.
+    View,
+    /// OneDrive did not tell, for example for a permission through a group.
+    Unknown,
+}
+
+impl Access {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Access::Edit => "edit",
+            Access::View => "view",
+            Access::Unknown => "",
+        }
+    }
+
+    pub fn parse(text: &str) -> Access {
+        match text {
+            "edit" => Access::Edit,
+            "view" => Access::View,
+            _ => Access::Unknown,
+        }
+    }
+}
+
 /// A top-level folder, or an item with a mode of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
@@ -69,7 +100,11 @@ pub enum Report {
     Conflict { account: String, name: String },
     /// The user changed an item that a different person shares. The change
     /// stays on this Mac.
-    NotYours { account: String, name: String },
+    NotYours {
+        account: String,
+        name: String,
+        access: Access,
+    },
     /// A change did not go online. macOS must try again.
     Retry(String),
     /// The files of an account on this Mac changed: a download or a change

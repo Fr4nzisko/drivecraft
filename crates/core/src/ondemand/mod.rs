@@ -709,6 +709,10 @@ impl Shared {
             id => json!(store.mode(id)?.as_str()),
         };
         view["read_only"] = json!(is_shared(&item.id));
+        // Finder selects the text of its alert with it (build.sh).
+        if is_shared(&item.id) && item.id != SHARED {
+            view["access"] = json!(store.access(&item.id)?.as_str());
+        }
         view["nav"] = json!(is_nav(&item.id));
         view["target"] = json!(nav::target(item));
         Ok(view)
@@ -879,9 +883,16 @@ impl Shared {
                 || matches!(request, Request::Modify { id, parent, .. }
                 if is_nav(id) || parent.as_deref().is_some_and(is_nav));
             if let Some(name) = name.filter(|_| code == Code::Denied && !nav) {
+                let item = match request {
+                    Request::Modify { id, .. } => id,
+                    Request::Create { parent, .. } => parent,
+                    _ => SHARED,
+                };
+                let access = files.store().access(item);
                 (self.report)(Report::NotYours {
                     account: files.id.clone(),
                     name: name.clone(),
+                    access: access.unwrap_or(crate::finder::Access::Unknown),
                 });
             }
             bail!(Coded(code, "the item belongs to a different person"));

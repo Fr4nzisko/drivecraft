@@ -727,7 +727,7 @@ impl App {
 
     fn handle_finder(&mut self, report: drivecraft_core::finder::Report) {
         use drivecraft_core::browse::Section;
-        use drivecraft_core::finder::Report;
+        use drivecraft_core::finder::{Access, Report};
         match report {
             Report::Changed { account, places } => {
                 self.finder.changed(&account);
@@ -742,11 +742,25 @@ impl App {
                 );
                 self.add_activity(EntryKind::Info, Some(account), text);
             }
-            Report::NotYours { account, name } => {
-                let text = tf(
-                    "\"{name}\" belongs to a different person. Your change stays on this Mac and does not go online. To keep it, copy the file to a different folder.",
-                    &[("name", &name)],
-                );
+            Report::NotYours {
+                account,
+                name,
+                access,
+            } => {
+                let text = match access {
+                    Access::Edit => tf(
+                        "\"{name}\" belongs to a different person. You can edit it online, but DriveCraft does not send changes to the files of other people. Your change stays on this Mac. To change the file for all people, right-click it in Finder and select View Online.",
+                        &[("name", &name)],
+                    ),
+                    Access::View => tf(
+                        "You can only view \"{name}\". Your change stays on this Mac and does not go online. To change the file, ask its owner for permission to edit.",
+                        &[("name", &name)],
+                    ),
+                    Access::Unknown => tf(
+                        "\"{name}\" belongs to a different person. Your change stays on this Mac and does not go online. To keep it, copy the file to a different folder.",
+                        &[("name", &name)],
+                    ),
+                };
                 self.add_activity(EntryKind::Error, Some(account), text);
             }
             Report::Free { account, id, quiet } => {

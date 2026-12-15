@@ -6,7 +6,11 @@
 "Online Only" = "Online Only";
 "Selective Sync…" = "Selective Sync…";
 "This folder belongs to other people." = "This folder belongs to other people.";
-"You can open and copy the items in it, but you cannot add items." = "You can open and copy the items in it, but you cannot add items.";
+"You can edit this folder online, but not here." = "You can edit this folder online, but not here.";
+"DriveCraft does not add or change items in the folders of other people. To change a file for all people, right-click it and select View Online." = "DriveCraft does not add or change items in the folders of other people. To change a file for all people, right-click it and select View Online.";
+"You can only view this folder." = "You can only view this folder.";
+"The owner did not give you permission to edit. To add or change items, ask the owner for this permission." = "The owner did not give you permission to edit. To add or change items, ask the owner for this permission.";
+"DriveCraft does not add or change items in it. To change a file, right-click it and select View Online. If OneDrive does not let you, ask the owner for permission to edit." = "DriveCraft does not add or change items in it. To change a file, right-click it and select View Online. If OneDrive does not let you, ask the owner for permission to edit.";
 "Restore" = "Restore";
 "DriveCraft makes this folder." = "DriveCraft makes this folder.";
 "It shows links to your files. Add your files to a different folder." = "It shows links to your files. Add your files to a different folder.";

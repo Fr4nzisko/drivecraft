@@ -16,6 +16,9 @@ struct Entry: Decodable {
     var mode = "demand"
     /// The item belongs to a different person (`ondemand::shared`).
     var read_only: Bool? = nil
+    /// The permission of the user in an item of a different person: "edit",
+    /// "view", or "" when OneDrive does not tell (`finder::Access`).
+    var access: String? = nil
     /// A part of the sections, such as "Recent" (`ondemand::nav`).
     var nav: Bool? = nil
     /// The path that a link gives. Only the sections have links.
@@ -77,6 +80,7 @@ class Item: NSObject, NSFileProviderItem, NSFileProviderItemDecorating {
     var userInfo: [AnyHashable: Any]? {
         [
             "mode": entry.mode, "shared": entry.read_only == true, "nav": entry.nav == true,
+            "access": entry.access ?? "",
             "section": entry.id == "shared" || (entry.nav == true && !entry.id.contains("|")),
         ]
     }
@@ -103,7 +107,7 @@ class Item: NSObject, NSFileProviderItem, NSFileProviderItemDecorating {
     /// What is different from an item without its own icon.
     fileprivate var look: String { entry.nav == true ? "/2" : "" }
     var itemVersion: NSFileProviderItemVersion {
-        let metadata = "\(entry.parent)/\(entry.name)/\(entry.mtime)/\(entry.size)/\(entry.own)/\(entry.mode)/\(entry.read_only == true)\(look)"
+        let metadata = "\(entry.parent)/\(entry.name)/\(entry.mtime)/\(entry.size)/\(entry.own)/\(entry.mode)/\(entry.read_only == true)/\(entry.access ?? "")\(look)"
         return NSFileProviderItemVersion(
             // A version has a limit of 128 bytes, and a path can be longer.
             contentVersion: Data((entry.target.map { String(stableHash($0), radix: 16) } ?? entry.version).utf8),
