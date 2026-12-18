@@ -20,6 +20,7 @@ mod idle;
 mod nav;
 mod recent;
 mod shared;
+mod shortcuts;
 mod store;
 mod write;
 
@@ -335,6 +336,8 @@ struct Files {
     retry: Mutex<Option<(Instant, Duration)>>,
     /// The last list of the items that other people share.
     shared: Mutex<Option<Instant>>,
+    /// The last look at the shortcuts of OneDrive for work.
+    shortcuts: Mutex<shortcuts::Found>,
     /// A look for unused files runs (`idle`).
     idle_runs: AtomicBool,
     /// The time of the next look at all documents (`recent`).
@@ -490,6 +493,7 @@ impl OnDemand {
                     store: Mutex::new(Store::open(&store_file(&a.id))?),
                     retry: Mutex::default(),
                     shared: Mutex::default(),
+                    shortcuts: Mutex::default(),
                     idle_runs: AtomicBool::new(false),
                     docs_wait: Mutex::default(),
                     nav_changed: AtomicBool::new(true),
@@ -1097,6 +1101,8 @@ impl Shared {
                     Ok(item)
                 })
                 .collect::<Result<Vec<_>>>()?;
+            // Graph and rclone do not list them.
+            shortcuts::place(&mut items, self.shortcuts_in(files, folder)?);
             if folder == ROOT && files.onedrive {
                 let born = nav::born(&files.store())?;
                 items.push(shared::folder(items.iter().map(|i| i.name.as_str()), born));
@@ -1215,6 +1221,10 @@ impl Shared {
                     self.changed(&files);
                 }
                 if online && self.update_shared(&files).unwrap_or(false) {
+                    files.nav_changed.store(true, Ordering::Relaxed);
+                    self.changed(&files);
+                }
+                if online && self.update_shortcuts(&files).unwrap_or(false) {
                     files.nav_changed.store(true, Ordering::Relaxed);
                     self.changed(&files);
                 }
