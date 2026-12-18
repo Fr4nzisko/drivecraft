@@ -49,6 +49,15 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        # GitHub often has no free arm64 Mac: the job then waits, and GitHub
+        # cancels it ("not acquired by Runner"). The Intel runners are a
+        # different pool. Each runner builds both Macs.
+        description: Runner of the macOS job
+        type: choice
+        options: [macos-latest, macos-15-intel]
+        default: macos-latest
 
 permissions:
   contents: read
@@ -74,7 +83,7 @@ jobs:
       matrix:
         include:
           - name: macos
-            os: macos-latest
+            os: ${{ inputs.macos_runner || 'macos-latest' }}
             targets: aarch64-apple-darwin x86_64-apple-darwin
             names: macos-arm64 macos-x64
             test: true
