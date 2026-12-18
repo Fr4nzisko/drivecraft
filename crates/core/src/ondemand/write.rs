@@ -207,8 +207,10 @@ impl Shared {
     }
 
     /// A name that no other item in the folder has: `name`, or a conflict
-    /// name. `own` is the item that gets the name.
-    fn free_name(
+    /// name. `own` is the item that gets the name. Without `own`, a new
+    /// folder can take the name of a folder online: it is the same folder,
+    /// for example from an earlier try of this change.
+    pub(super) fn free_name(
         &self,
         files: &Files,
         parent: &str,
@@ -224,7 +226,11 @@ impl Shared {
                 n => conflict_name(name, n, is_dir),
             };
             let other = look(&client, files, parent, &join(folder, &name))?;
-            if other.is_none_or(|o| own.is_some_and(|own| same_id(&o.id, own))) {
+            let free = other.is_none_or(|o| match own {
+                Some(own) => same_id(&o.id, own),
+                None => is_dir && o.is_dir,
+            });
+            if free {
                 if number > 0 {
                     self.conflict(files, &name);
                 }
