@@ -350,6 +350,17 @@ impl Store {
         Ok(items.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The items whose identifier starts with `prefix`, in folders whose
+    /// identifier does not.
+    pub fn tops(&self, prefix: &str) -> Result<Vec<Item>> {
+        let mut query = self.db.prepare(
+            "SELECT * FROM items WHERE deleted = 0
+             AND substr(id, 1, length(?1)) = ?1 AND substr(parent, 1, length(?1)) <> ?1",
+        )?;
+        let items = query.query_map([prefix], item)?;
+        Ok(items.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The newest files of each group, at most `most` of each, the newest
     /// first. `group` gives the group of a name, or None to skip it. A file
     /// with a time after `now` (a wrong clock) would stay on top, so it does
@@ -891,6 +902,24 @@ mod tests {
             assert!(s.apply(&[l]).unwrap() || items.is_empty());
         }
         s
+    }
+
+    #[test]
+    fn tops_are_only_the_items_at_the_top_of_a_prefix() {
+        let mut s = tree();
+        let top = entry(ROOT, "shared/link-a/d#1", "A", true);
+        let inner = entry("shared/link-a/d#1", "shared/link-a/d#2", "B", true);
+        let other = entry(ROOT, "shared/b/d#3", "C", true);
+        for i in [&top, &inner, &other] {
+            s.put(i).unwrap();
+        }
+        let ids: Vec<_> = s
+            .tops("shared/link-")
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(ids, ["shared/link-a/d#1"]);
     }
 
     #[test]

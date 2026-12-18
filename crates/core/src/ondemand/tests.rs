@@ -57,6 +57,7 @@ fn files(dir: &Path) -> Arc<Files> {
         store: Mutex::new(Store::open(&dir.join("db.sqlite")).unwrap()),
         retry: Mutex::default(),
         shared: Mutex::default(),
+        shortcuts: Mutex::default(),
         idle_runs: AtomicBool::new(false),
         docs_wait: Mutex::default(),
         nav_changed: AtomicBool::new(true),
@@ -470,6 +471,7 @@ fn real_rclone() {
         store: Mutex::new(Store::open(&dir.join("db.sqlite")).unwrap()),
         retry: Mutex::default(),
         shared: Mutex::default(),
+        shortcuts: Mutex::default(),
         idle_runs: AtomicBool::new(false),
         docs_wait: Mutex::default(),
         nav_changed: AtomicBool::new(true),
@@ -573,6 +575,7 @@ fn real_changes() {
         store: Mutex::new(Store::open(&dir.join("db.sqlite")).unwrap()),
         retry: Mutex::default(),
         shared: Mutex::default(),
+        shortcuts: Mutex::default(),
         idle_runs: AtomicBool::new(false),
         docs_wait: Mutex::default(),
         nav_changed: AtomicBool::new(true),
@@ -669,6 +672,16 @@ fn real_changes() {
     assert_eq!(create("path:Docs", "empty", Some(""))["item"]["size"], 0);
     let work = create("path:Docs", "Work", None)["item"].clone();
     assert_eq!(create("path:Docs", "Work", None)["item"], work);
+    // An earlier try made the folder after this try looked: it is the same
+    // folder. A file with the name is not.
+    let free = |name: &str| {
+        let shared = &server.shared;
+        shared
+            .free_name(&f, "path:Docs", "Docs", name, true, None)
+            .unwrap()
+    };
+    assert_eq!(free("Work"), "Work");
+    assert_eq!(free("a.txt"), "a.txt.conflict1");
     // Finder also gets the later changes of a folder that this Mac made.
     fs::write(cloud.join("Docs/Work/web.txt"), "web").unwrap();
     assert!(server.shared.update(&f).unwrap());
@@ -796,4 +809,58 @@ fn a_kept_folder_inside_keeps_its_copy() {
     assert_eq!(free(&store, "a"), ["d"]);
     assert_eq!(free(&store, ROOT), ["b", "d"]);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn changes_wait_for_downloads() {
+    let priority = Arc::new(Priority::default());
+    // No download: no wait.
+    let start = Instant::now();
+    priority.wait(Duration::from_secs(5));
+    assert!(start.elapsed() < Duration::from_secs(1));
+    // A change waits until the download ends.
+    let fetching = priority.fetch();
+    let waiter = priority.clone();
+    let change = thread::spawn(move || {
+        let start = Instant::now();
+        waiter.wait(Duration::from_secs(30));
+        start.elapsed()
+    });
+    thread::sleep(Duration::from_millis(300));
+    drop(fetching);
+    let waited = change.join().unwrap();
+    assert!(waited >= Duration::from_millis(250), "{waited:?}");
+    assert!(waited < Duration::from_secs(10), "{waited:?}");
+    // A download that never ends stops a change only for the limit.
+    let _fetching = priority.fetch();
+    let start = Instant::now();
+    priority.wait(Duration::from_millis(200));
+    assert!(start.elapsed() >= Duration::from_millis(200));
+}
+
+#[test]
+fn one_change_of_an_item_at_a_time() {
+    let busy = Arc::new(Busy::default());
+    let first = busy.hold("one\nid".into());
+    // A different item does not wait.
+    drop(busy.hold("one\nother".into()));
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let (b, o) = (busy.clone(), order.clone());
+    let second = thread::spawn(move || {
+        let _holding = b.hold("one\nid".into());
+        o.lock().unwrap().push("second");
+    });
+    thread::sleep(Duration::from_millis(200));
+    order.lock().unwrap().push("first");
+    drop(first);
+    second.join().unwrap();
+    assert_eq!(*order.lock().unwrap(), ["first", "second"]);
+    // The case of a name does not matter online.
+    let create = |name: &str| Request::Create {
+        account: "one".into(),
+        parent: "P".into(),
+        name: name.into(),
+        is_dir: true,
+    };
+    assert_eq!(create("Location").target(), create("location").target());
 }

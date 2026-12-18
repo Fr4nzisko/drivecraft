@@ -272,7 +272,7 @@ pub(super) fn item_id(item: &Value) -> Option<String> {
     full_id(item["id"].as_str()?, &item["parentReference"]["driveId"])
 }
 
-fn full_id(id: &str, drive: &Value) -> Option<String> {
+pub(super) fn full_id(id: &str, drive: &Value) -> Option<String> {
     if id.contains('#') {
         return Some(id.to_string());
     }

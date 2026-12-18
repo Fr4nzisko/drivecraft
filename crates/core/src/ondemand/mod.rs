@@ -20,6 +20,7 @@ mod idle;
 mod nav;
 mod recent;
 mod shared;
+mod shortcuts;
 mod store;
 mod write;
 
@@ -30,7 +31,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,85 @@ const POLL_INTERVAL: Duration = Duration::from_secs(60);
 const ONLINE_TIME: Duration = Duration::from_secs(10 * 60);
 /// The items in one answer.
 const PAGE: usize = 500;
+/// The longest time that a stopped rclone job can need to end.
+const JOB_STOP_TIME: Duration = Duration::from_secs(30);
+/// The longest time that a change waits for the downloads (`Priority`).
+const WRITE_WAIT: Duration = Duration::from_secs(2 * 60);
+
+/// Downloads go before changes. All requests of rclone share one limit
+/// (`RCLONE_TPSLIMIT`), so a download that a program waits for went behind
+/// thousands of uploads, and macOS cancelled it (December 2026). A change
+/// waits while a download runs, but not longer than `WRITE_WAIT`, so the
+/// changes never stop.
+#[derive(Default)]
+struct Priority {
+    fetches: Mutex<usize>,
+    done: Condvar,
+}
+
+impl Priority {
+    /// Records a download until the guard drops.
+    fn fetch(&self) -> Fetching<'_> {
+        *self.fetches.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Fetching(self)
+    }
+
+    /// Waits until no download runs, at most `limit`.
+    fn wait(&self, limit: Duration) {
+        let fetches = self.fetches.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = self.done.wait_timeout_while(fetches, limit, |n| *n > 0);
+    }
+}
+
+struct Fetching<'a>(&'a Priority);
+
+/// One change of an item at a time. When macOS cancels a change and sends it
+/// again, the first try can still run: both found no folder, and the second
+/// folder got a conflict name (December 2026). The next try waits, and then
+/// finds what the first one did.
+#[derive(Default)]
+struct Busy {
+    items: Mutex<HashSet<String>>,
+    free: Condvar,
+}
+
+impl Busy {
+    fn hold(&self, key: String) -> Holding<'_> {
+        let mut items = self.items.lock().unwrap_or_else(PoisonError::into_inner);
+        while items.contains(&key) {
+            items = self
+                .free
+                .wait(items)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        items.insert(key.clone());
+        Holding(self, key)
+    }
+}
+
+struct Holding<'a>(&'a Busy, String);
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        let mut items = self.0.items.lock().unwrap_or_else(PoisonError::into_inner);
+        items.remove(&self.1);
+        self.0.free.notify_all();
+    }
+}
+
+impl Drop for Fetching<'_> {
+    fn drop(&mut self) {
+        let mut fetches = self
+            .0
+            .fetches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *fetches -= 1;
+        if *fetches == 0 {
+            self.0.done.notify_all();
+        }
+    }
+}
 /// The first and the longest time before macOS tries a failed change again.
 const RETRY_TIMES: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(30 * 60)];
 
@@ -316,6 +396,24 @@ impl Request {
         }
     }
 
+    /// The item that a change changes, for `Busy`. Names online do not
+    /// differ in case only.
+    fn target(&self) -> Option<String> {
+        let target = match self {
+            Request::Create {
+                account,
+                parent,
+                name,
+                ..
+            } => format!("{account}\n{parent}\n{name}"),
+            Request::Modify { account, id, .. } | Request::Delete { account, id, .. } => {
+                format!("{account}\n{id}")
+            }
+            _ => return None,
+        };
+        Some(target.to_lowercase())
+    }
+
     fn writes(&self) -> bool {
         matches!(
             self,
@@ -335,6 +433,8 @@ struct Files {
     retry: Mutex<Option<(Instant, Duration)>>,
     /// The last list of the items that other people share.
     shared: Mutex<Option<Instant>>,
+    /// The last look at the shortcuts of OneDrive for work.
+    shortcuts: Mutex<shortcuts::Found>,
     /// A look for unused files runs (`idle`).
     idle_runs: AtomicBool,
     /// The time of the next look at all documents (`recent`).
@@ -387,6 +487,8 @@ struct Shared {
     /// The days without a use before a local copy goes. 0: never.
     idle_days: AtomicU32,
     report: Box<dyn Fn(Report) + Send + Sync>,
+    priority: Priority,
+    busy: Busy,
 }
 
 /// The server of the Finder extension. It stops when it drops.
@@ -430,6 +532,8 @@ impl OnDemand {
             roots: Mutex::default(),
             idle_days: AtomicU32::new(idle::UNKNOWN),
             report: Box::new(report),
+            priority: Priority::default(),
+            busy: Busy::default(),
         });
         let server = shared.clone();
         thread::Builder::new()
@@ -490,6 +594,7 @@ impl OnDemand {
                     store: Mutex::new(Store::open(&store_file(&a.id))?),
                     retry: Mutex::default(),
                     shared: Mutex::default(),
+                    shortcuts: Mutex::default(),
                     idle_runs: AtomicBool::new(false),
                     docs_wait: Mutex::default(),
                     nav_changed: AtomicBool::new(true),
@@ -897,6 +1002,10 @@ impl Shared {
             }
             bail!(Coded(code, "the item belongs to a different person"));
         }
+        let _holding = request.target().map(|target| self.busy.hold(target));
+        if request.writes() {
+            self.priority.wait(WRITE_WAIT);
+        }
         let mut answer = match request {
             Request::Item { id, .. } => {
                 let item = files.store().get(id)?.ok_or_else(not_found)?;
@@ -939,7 +1048,10 @@ impl Shared {
                 self.changed(&files);
                 json!({})
             }
-            Request::Fetch { id, .. } => self.fetch(&files, id, stream)?,
+            Request::Fetch { id, .. } => {
+                let _fetching = self.priority.fetch();
+                self.fetch(&files, id, stream)?
+            }
             Request::Mode { id, mode, .. } => {
                 self.set_mode(&files, id, *mode)?;
                 json!({})
@@ -1097,6 +1209,8 @@ impl Shared {
                     Ok(item)
                 })
                 .collect::<Result<Vec<_>>>()?;
+            // Graph and rclone do not list them.
+            shortcuts::place(&mut items, self.shortcuts_in(files, folder)?);
             if folder == ROOT && files.onedrive {
                 let born = nav::born(&files.store())?;
                 items.push(shared::folder(items.iter().map(|i| i.name.as_str()), born));
@@ -1215,6 +1329,10 @@ impl Shared {
                     self.changed(&files);
                 }
                 if online && self.update_shared(&files).unwrap_or(false) {
+                    files.nav_changed.store(true, Ordering::Relaxed);
+                    self.changed(&files);
+                }
+                if online && self.update_shortcuts(&files).unwrap_or(false) {
                     files.nav_changed.store(true, Ordering::Relaxed);
                     self.changed(&files);
                 }
@@ -1490,6 +1608,17 @@ fn run_job(client: &Client, method: &str, mut params: Value, stream: &mut TcpStr
         }
     };
     let _ = client.call("job/stop", json!({ "jobid": job }));
+    // A stopped upload ends its session online. The next try must not find
+    // the file of this one.
+    let end = Instant::now() + JOB_STOP_TIME;
+    while Instant::now() < end {
+        match client.call("job/status", json!({ "jobid": job })) {
+            Ok(status) if !status["finished"].as_bool().unwrap_or(false) => {
+                thread::sleep(Duration::from_millis(200));
+            }
+            _ => break,
+        }
+    }
     result
 }
 
