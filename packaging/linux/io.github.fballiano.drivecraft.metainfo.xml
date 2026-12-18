@@ -87,6 +87,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.25.0" date="2026-12-18">
+      <description>
+        <ul>
+          <li>OneDrive for work on macOS: the shortcuts that you add with "Add shortcut to My files" show in Finder. They are read-only, as the items of Shared with me.</li>
+          <li>The alert of a shared folder tells you if you can edit it online, or if you can only view it.</li>
+          <li>A file that you open in Finder downloads before the uploads that wait. Before, macOS could stop the opening while many files uploaded.</li>
+          <li>When macOS tries a change again, DriveCraft no longer makes a second folder or file with "conflict1" in the name.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.24.1" date="2026-12-14">
       <description>
         <ul>
