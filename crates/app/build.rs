@@ -115,17 +115,38 @@ fn download(platform: &str, exe_name: &str, dest: &Path) {
     fs::rename(&tmp, dest).unwrap();
 }
 
+/// Downloads `url`. downloads.rclone.org sometimes does not answer in time
+/// on the CI runners (a macOS build failed with "timeout: global",
+/// December 2026), so a failed try waits and tries again. The SHA-256 check
+/// comes after, so a retry is safe.
 fn get(url: &str) -> Vec<u8> {
-    ureq::get(url)
-        .call()
-        .unwrap_or_else(|e| {
-            panic!("cannot download {url}: {e}. Set DRIVECRAFT_RCLONE_BIN for an offline build.")
-        })
-        .body_mut()
-        .with_config()
-        .limit(300 * 1024 * 1024)
-        .read_to_vec()
-        .unwrap_or_else(|e| panic!("cannot read {url}: {e}"))
+    const TRIES: u32 = 5;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(std::time::Duration::from_secs(30)))
+        .timeout_global(Some(std::time::Duration::from_secs(5 * 60)))
+        .build()
+        .into();
+    let mut last = String::new();
+    for attempt in 1..=TRIES {
+        let result = agent.get(url).call().and_then(|mut answer| {
+            answer
+                .body_mut()
+                .with_config()
+                .limit(300 * 1024 * 1024)
+                .read_to_vec()
+        });
+        match result {
+            Ok(bytes) => return bytes,
+            Err(e) => {
+                println!("cargo:warning=try {attempt} of {TRIES} to download {url}: {e}");
+                last = e.to_string();
+            }
+        }
+        if attempt < TRIES {
+            std::thread::sleep(std::time::Duration::from_secs(5 << attempt));
+        }
+    }
+    panic!("cannot download {url}: {last}. Set DRIVECRAFT_RCLONE_BIN for an offline build.")
 }
 
 #[cfg(unix)]
